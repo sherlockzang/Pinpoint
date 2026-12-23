@@ -6,6 +6,7 @@ public enum OCRMatcher {
     public static let boxFallbackDistance: CGFloat = 24
 
     /// Finds the best matching OCR text near a logical top-left point (for `.pin` and `.arrow` annotations).
+    /// Long lines are reduced to the clause or label the point is on.
     public static func nearestText(
         at point: CGPoint,
         in blocks: [OCRTextBlock],
@@ -25,7 +26,7 @@ public enum OCRMatcher {
             }
 
         if let direct = paddedHits.first {
-            return normalizeSnippet(direct.block.text, maxLength: 80)
+            return normalizeSnippet(text(of: direct.block, near: point), maxLength: 80)
         }
 
         // Otherwise pick the closest block within maxDistance.
@@ -40,11 +41,10 @@ public enum OCRMatcher {
             }
 
         guard let match = nearest else { return nil }
-        return normalizeSnippet(match.block.text, maxLength: 80)
+        return normalizeSnippet(text(of: match.block, near: point), maxLength: 80)
     }
 
-    /// Extracts text blocks contained within (or substantially overlapping) a logical top-left box,
-    /// sorted in reading order. Falls back to the nearest text block within `fallbackDistance` if empty.
+    /// Extracts the words inside a logical top-left box, line by line in reading order. Falls back to the nearest text block within `fallbackDistance` if empty.
     public static func textInBox(
         _ rect: CGRect,
         in blocks: [OCRTextBlock],
@@ -53,14 +53,15 @@ public enum OCRMatcher {
         guard !blocks.isEmpty else { return nil }
         let target = rect.standardized
 
-        let inside = blocks.filter { block in
+        let inside = blocks.compactMap { block -> OCRTextBlock? in
+            guard block.segments.isEmpty else { return wordsInside(target, of: block) }
             let b = block.boundingBox.standardized
             let center = CGPoint(x: b.midX, y: b.midY)
-            if target.contains(center) { return true }
+            if target.contains(center) { return block }
             let inter = target.intersection(b)
-            if inter.isNull { return false }
+            if inter.isNull { return nil }
             let blockArea = max(1.0, b.width * b.height)
-            return (inter.width * inter.height) / blockArea >= 0.3
+            return (inter.width * inter.height) / blockArea >= 0.3 ? block : nil
         }
 
         if !inside.isEmpty {
@@ -125,6 +126,118 @@ public enum OCRMatcher {
             updated.ocrText = nil
             return updated
         }
+    }
+
+    // MARK: - Word-level matching
+
+    /// Longest text attached to a single point, counting a Chinese character as two. Labels are shorter than this.
+    private static let pointTextWidth = 28
+    private static let clauseBreaks: Set<Character> = ["，", "。", "；", "！", "？", ",", ";", "!", "?"]
+    private static let edgePunctuation = CharacterSet(charactersIn: "，、。；：,;:").union(.whitespacesAndNewlines)
+
+    /// The part of a line that lies inside `target`, or `nil` when the box does not really cover the line.
+    private static func wordsInside(_ target: CGRect, of block: OCRTextBlock) -> OCRTextBlock? {
+        let line = block.boundingBox.standardized
+        let coveredHeight = min(target.maxY, line.maxY) - max(target.minY, line.minY)
+        guard coveredHeight >= line.height * 0.5 else { return nil }
+
+        let covered = block.segments.indices.filter { index in
+            let box = block.segments[index].boundingBox
+            return box.midX >= target.minX && box.midX < target.maxX
+        }
+        guard let first = covered.first, let last = covered.last else { return nil }
+        let words = block.segments[first...last]
+        let text = words.map(\.text).joined().trimmingCharacters(in: edgePunctuation)
+        guard !text.isEmpty else { return nil }
+
+        var part = block
+        part.text = text
+        part.boundingBox = words.reduce(CGRect.null) { $0.union($1.boundingBox) }
+        part.segments = []
+        return part
+    }
+
+    /// The label or clause of `block` that `point` is on.
+    private static func text(of block: OCRTextBlock, near point: CGPoint) -> String {
+        guard let run = nearestRun(to: point, in: block) else { return block.text }
+        func isBlank(_ index: Int) -> Bool {
+            block.segments[index].text.allSatisfy(\.isWhitespace)
+        }
+        func text(_ range: ClosedRange<Int>) -> String {
+            block.segments[range].map(\.text).joined().trimmingCharacters(in: edgePunctuation)
+        }
+        let whole = text(run)
+        guard displayWidth(whole) > pointTextWidth else { return whole }
+
+        // Grow outwards from the word under the point until a clause ends or the text gets too long.
+        func isBreak(_ index: Int) -> Bool {
+            block.segments[index].text.contains { clauseBreaks.contains($0) }
+        }
+        let words = run.filter { !isBlank($0) && !isBreak($0) }
+        guard let center = words.min(by: {
+            horizontalDistance(from: point.x, to: block.segments[$0].boundingBox) < horizontalDistance(from: point.x, to: block.segments[$1].boundingBox)
+        }) else { return whole }
+
+        var lower = center
+        var upper = center
+        var width = displayWidth(block.segments[center].text)
+        var cutLeft = false
+        var cutRight = false
+        var canGrowLeft = true
+        var canGrowRight = true
+        while canGrowLeft || canGrowRight {
+            let growLeft = canGrowLeft && (!canGrowRight || center - lower <= upper - center)
+            let next = growLeft ? lower - 1 : upper + 1
+            let reachedEnd = !run.contains(next) || isBreak(next)
+            let nextWidth = reachedEnd ? 0 : displayWidth(block.segments[next].text)
+            if reachedEnd || width + nextWidth > pointTextWidth {
+                if growLeft {
+                    canGrowLeft = false
+                    cutLeft = !reachedEnd
+                } else {
+                    canGrowRight = false
+                    cutRight = !reachedEnd
+                }
+                continue
+            }
+            width += nextWidth
+            if growLeft { lower = next } else { upper = next }
+        }
+        return (cutLeft ? "…" : "") + text(lower...upper) + (cutRight ? "…" : "")
+    }
+
+    /// Recognition joins neighbouring controls on one row ("保存  取消") into a single line.
+    /// A gap wider than half the line height separates them again.
+    private static func nearestRun(to point: CGPoint, in block: OCRTextBlock) -> ClosedRange<Int>? {
+        var runs: [ClosedRange<Int>] = []
+        var start: Int?
+        var previous: Int?
+        for (index, segment) in block.segments.enumerated() where !segment.text.allSatisfy(\.isWhitespace) {
+            if let first = start, let last = previous,
+               segment.boundingBox.minX - block.segments[last].boundingBox.maxX > block.boundingBox.height * 0.5 {
+                runs.append(first...last)
+                start = index
+            } else if start == nil {
+                start = index
+            }
+            previous = index
+        }
+        if let start, let previous { runs.append(start...previous) }
+
+        func gap(_ run: ClosedRange<Int>) -> CGFloat {
+            let left = block.segments[run.lowerBound].boundingBox.minX
+            let right = block.segments[run.upperBound].boundingBox.maxX
+            return max(0, left - point.x, point.x - right)
+        }
+        return runs.min { gap($0) < gap($1) }
+    }
+
+    private static func horizontalDistance(from x: CGFloat, to box: CGRect) -> CGFloat {
+        max(0, box.minX - x, x - box.maxX)
+    }
+
+    private static func displayWidth(_ text: String) -> Int {
+        text.unicodeScalars.reduce(0) { $0 + ($1.value > 0x2E7F ? 2 : 1) }
     }
 
     private static func distance(from point: CGPoint, to rect: CGRect) -> CGFloat {

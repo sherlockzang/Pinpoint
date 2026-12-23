@@ -36,16 +36,14 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         item.menu = menu
         if let button = item.button {
-            let symbol = NSImage(systemSymbolName: "scope", accessibilityDescription: "Pinpoint")
-            symbol?.isTemplate = true
-            button.image = symbol
-            button.toolTip = "Pinpoint · 面向 AI 的截图批注工具"
+            button.image = StatusGlyph.image()
+            button.toolTip = tr("Pinpoint · 面向 AI 的截图批注工具", "Pinpoint · Annotate screenshots for AI")
         }
         statusItem = item
     }
 
     func updateShortcutTooltip(_ shortcut: HotKeyShortcut) {
-        statusItem?.button?.toolTip = "Pinpoint · 区域截图 (\(shortcut.displayString))"
+        statusItem?.button?.toolTip = tr("Pinpoint · 区域截图 (\(shortcut.displayString))", "Pinpoint · Capture (\(shortcut.displayString))")
     }
 
     func menuWillOpen(_ menu: NSMenu) {
@@ -76,20 +74,20 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         }
 
         let captureItem = NSMenuItem(
-            title: "区域截图",
+            title: tr("区域截图", "Capture"),
             action: #selector(handleStartCapture),
             keyEquivalent: config.captureShortcut.menuKeyEquivalent
         )
         captureItem.target = self
         captureItem.keyEquivalentModifierMask = modifierFlags(for: config.captureShortcut)
         if config.captureShortcut.menuKeyEquivalent.isEmpty {
-            captureItem.title = "区域截图 (\(config.captureShortcut.displayString))"
+            captureItem.title = tr("区域截图 (\(config.captureShortcut.displayString))", "Capture (\(config.captureShortcut.displayString))")
         }
         menu.addItem(captureItem)
 
         if !isShortcutRegistered {
             let conflictItem = NSMenuItem(
-                title: "快捷键 \(config.captureShortcut.displayString) 已被占用（点击更换）",
+                title: tr("快捷键 \(config.captureShortcut.displayString) 已被占用（点击更换）", "\(config.captureShortcut.displayString) is used by another app (click to change)"),
                 action: #selector(handleOpenSettings),
                 keyEquivalent: ""
             )
@@ -100,7 +98,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
 
         if !hasPermission {
             let permItem = NSMenuItem(
-                title: "需要「屏幕录制」权限（点击前往设置）",
+                title: tr("需要「屏幕录制」权限（点击前往设置）", "Screen Recording permission needed (click to open Settings)"),
                 action: #selector(handleOpenPermissionSettings),
                 keyEquivalent: ""
             )
@@ -112,16 +110,16 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         menu.addItem(.separator())
 
         if #available(macOS 14.0, *) {
-            menu.addItem(.sectionHeader(title: "最近截图"))
+            menu.addItem(.sectionHeader(title: tr("最近截图", "Recent")))
         } else {
-            let header = NSMenuItem(title: "最近截图", action: nil, keyEquivalent: "")
+            let header = NSMenuItem(title: tr("最近截图", "Recent"), action: nil, keyEquivalent: "")
             header.isEnabled = false
             menu.addItem(header)
         }
 
         let entries = Array(storage.loadHistory().prefix(8))
         if entries.isEmpty {
-            let emptyItem = NSMenuItem(title: "暂无截图记录", action: nil, keyEquivalent: "")
+            let emptyItem = NSMenuItem(title: tr("暂无截图记录", "No captures yet"), action: nil, keyEquivalent: "")
             emptyItem.isEnabled = false
             menu.addItem(emptyItem)
         } else {
@@ -138,7 +136,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
                 sub.autoenablesItems = false
 
                 let copyMDItem = NSMenuItem(
-                    title: "复制 Markdown 指令",
+                    title: tr("复制 Markdown 指令", "Copy Markdown Instructions"),
                     action: #selector(handleCopyEntryMarkdown(_:)),
                     keyEquivalent: ""
                 )
@@ -147,7 +145,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
                 sub.addItem(copyMDItem)
 
                 let copyImgItem = NSMenuItem(
-                    title: "复制标注图 (PNG)",
+                    title: tr("复制标注图 (PNG)", "Copy Annotated Image (PNG)"),
                     action: #selector(handleCopyEntryImage(_:)),
                     keyEquivalent: ""
                 )
@@ -160,7 +158,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
                     && (entry.rawImagePath.map { FileManager.default.fileExists(atPath: $0) } ?? false)
                 if canReopen {
                     let reopenItem = NSMenuItem(
-                        title: "重新打开批注…",
+                        title: tr("重新打开批注…", "Reopen Annotations…"),
                         action: #selector(handleReopenEntry(_:)),
                         keyEquivalent: ""
                     )
@@ -172,7 +170,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
                 sub.addItem(.separator())
 
                 let revealItem = NSMenuItem(
-                    title: "在访达中显示",
+                    title: tr("在访达中显示", "Show in Finder"),
                     action: #selector(handleRevealEntry(_:)),
                     keyEquivalent: ""
                 )
@@ -188,25 +186,25 @@ final class MenuBarController: NSObject, NSMenuDelegate {
 
         menu.addItem(.separator())
 
-        let openDirItem = NSMenuItem(title: "打开截图目录", action: #selector(handleOpenDirectory), keyEquivalent: "")
+        let openDirItem = NSMenuItem(title: tr("打开截图目录", "Open Captures Folder"), action: #selector(handleOpenDirectory), keyEquivalent: "")
         openDirItem.target = self
         menu.addItem(openDirItem)
 
-        let settingsItem = NSMenuItem(title: "设置…", action: #selector(handleOpenSettings), keyEquivalent: ",")
+        let settingsItem = NSMenuItem(title: tr("设置…", "Settings…"), action: #selector(handleOpenSettings), keyEquivalent: ",")
         settingsItem.target = self
         menu.addItem(settingsItem)
 
         menu.addItem(.separator())
 
-        let quitItem = NSMenuItem(title: "退出 Pinpoint", action: #selector(handleQuit), keyEquivalent: "q")
+        let quitItem = NSMenuItem(title: tr("退出 Pinpoint", "Quit Pinpoint"), action: #selector(handleQuit), keyEquivalent: "q")
         quitItem.target = self
         menu.addItem(quitItem)
     }
 
     private func formatEntryLabel(_ entry: CaptureHistoryEntry, formatter: DateFormatter) -> String {
         let timeStr = formatter.string(from: entry.createdAt)
-        let app = entry.appName.isEmpty ? "截图" : entry.appName
-        let countTag = entry.annotationCount > 0 ? " · \(entry.annotationCount) 处批注" : ""
+        let app = entry.appName.isEmpty ? tr("截图", "Screenshot") : entry.appName
+        let countTag = entry.annotationCount > 0 ? tr(" · \(entry.annotationCount) 处批注", " · \(entry.annotationCount) \(entry.annotationCount == 1 ? "note" : "notes")") : ""
         let raw = "\(timeStr)  \(app)\(countTag)"
         if raw.count > 42 {
             return String(raw.prefix(41)) + "…"

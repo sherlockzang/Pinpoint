@@ -4,6 +4,13 @@ import PinpointCore
 
 let args = CommandLine.arguments
 
+// Every process reads the language first, before any menu or view creates its text.
+do {
+    let store = PinpointConfigStore()
+    store.keepChineseWhenUpdating(hasEarlierCaptures: !CaptureStorage().loadHistory().isEmpty)
+    store.applyLanguage()
+}
+
 if args.contains("--settings") {
     MainActor.assumeIsolated {
         let app = NSApplication.shared

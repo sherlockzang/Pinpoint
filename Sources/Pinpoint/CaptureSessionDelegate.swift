@@ -152,9 +152,9 @@ final class CaptureSessionDelegate: NSObject, NSApplicationDelegate {
               let source = CGImageSourceCreateWithURL(URL(fileURLWithPath: rawPath) as CFURL, nil),
               let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else {
             let alert = NSAlert()
-            alert.messageText = "无法重新打开该批注"
-            alert.informativeText = "原始未标注底图已不存在或会话文件已清理。"
-            alert.addButton(withTitle: "好")
+            alert.messageText = tr("无法重新打开该批注", "These annotations cannot be reopened")
+            alert.informativeText = tr("原始未标注底图已不存在或会话文件已清理。", "The original screenshot has been removed or cleaned up.")
+            alert.addButton(withTitle: tr("好", "OK"))
             NSApp.activate(ignoringOtherApps: true)
             alert.runModal()
             NSApp.terminate(nil)
@@ -181,10 +181,10 @@ final class CaptureSessionDelegate: NSObject, NSApplicationDelegate {
         NSApp.activate(ignoringOtherApps: true)
         let alert = NSAlert()
         alert.alertStyle = .warning
-        alert.messageText = "需要「屏幕录制」权限"
-        alert.informativeText = "Pinpoint 需要屏幕录制权限来截取多显示器 Retina 画面并在离线本地识别文字。授权后请重新触发截图。"
-        alert.addButton(withTitle: "请求授权并打开系统设置")
-        alert.addButton(withTitle: "取消")
+        alert.messageText = tr("需要「屏幕录制」权限", "Screen Recording permission needed")
+        alert.informativeText = tr("Pinpoint 需要屏幕录制权限来截取多显示器 Retina 画面并在离线本地识别文字。授权后请重新触发截图。", "Pinpoint needs it to capture the screen. Everything is processed on this Mac. Start the capture again after allowing it.")
+        alert.addButton(withTitle: tr("请求授权并打开系统设置", "Open System Settings"))
+        alert.addButton(withTitle: tr("取消", "Cancel"))
 
         if alert.runModal() == .alertFirstButtonReturn {
             ScreenCaptureService.requestScreenRecordingPermission()
@@ -197,9 +197,9 @@ final class CaptureSessionDelegate: NSObject, NSApplicationDelegate {
         NSApp.activate(ignoringOtherApps: true)
         let alert = NSAlert()
         alert.alertStyle = .warning
-        alert.messageText = "无法开始截图"
+        alert.messageText = tr("无法开始截图", "Cannot start the capture")
         alert.informativeText = error.localizedDescription
-        alert.addButton(withTitle: "好")
+        alert.addButton(withTitle: tr("好", "OK"))
         alert.runModal()
         NSApp.terminate(nil)
     }

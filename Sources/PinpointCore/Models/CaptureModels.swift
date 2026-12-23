@@ -83,15 +83,29 @@ public struct SRGBColor: Codable, Equatable, Sendable {
     }
 }
 
+/// One word, or the punctuation / space between two words, inside a recognised line.
+public struct OCRTextSegment: Codable, Equatable, Sendable {
+    public var text: String
+    public var boundingBox: CGRect
+
+    public init(text: String, boundingBox: CGRect) {
+        self.text = text
+        self.boundingBox = boundingBox
+    }
+}
+
 public struct OCRTextBlock: Codable, Equatable, Sendable {
     public var text: String
     /// Top-left origin in logical points within the captured image.
     public var boundingBox: CGRect
     public var confidence: Float
+    /// The line split into words, left to right. Empty when only the whole line is known.
+    public var segments: [OCRTextSegment]
 
-    public init(text: String, boundingBox: CGRect, confidence: Float) {
+    public init(text: String, boundingBox: CGRect, confidence: Float, segments: [OCRTextSegment] = []) {
         self.text = text
         self.boundingBox = boundingBox
         self.confidence = confidence
+        self.segments = segments
     }
 }

@@ -10,7 +10,7 @@ final class DraggableThumbnailChip: NSView, NSDraggingSource {
     private static let thumbSize = NSSize(width: 26, height: 18)
 
     private let thumbView = NSView()
-    private let label = NSTextField(labelWithString: "拖出 PNG")
+    private let label = NSTextField(labelWithString: tr("拖出 PNG", "Drag PNG"))
     private var dragStartPoint: NSPoint?
     private var thumbnail: CGImage?
 
@@ -32,10 +32,10 @@ final class DraggableThumbnailChip: NSView, NSDraggingSource {
         layer?.cornerRadius = 13
         layer?.borderWidth = 0.5
         translatesAutoresizingMaskIntoConstraints = false
-        toolTip = "按住拖拽可直接将标注图拖入聊天窗口或访达"
+        toolTip = tr("按住拖拽可直接将标注图拖入聊天窗口或访达", "Drag the annotated image into a chat or Finder")
         setAccessibilityElement(true)
         setAccessibilityRole(.image)
-        setAccessibilityLabel("标注图缩略图，可拖出为 PNG 文件")
+        setAccessibilityLabel(tr("标注图缩略图，可拖出为 PNG 文件", "Annotated image, can be dragged out as a PNG file"))
 
         thumbView.wantsLayer = true
         thumbView.layerContentsRedrawPolicy = .never

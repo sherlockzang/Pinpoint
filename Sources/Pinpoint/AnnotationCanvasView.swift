@@ -10,10 +10,10 @@ enum EditorTool: Int, CaseIterable {
 
     var displayName: String {
         switch self {
-        case .pin: return "单点"
-        case .box: return "框选"
-        case .arrow: return "箭头"
-        case .mosaic: return "打码"
+        case .pin: return tr("单点", "Pin")
+        case .box: return tr("框选", "Box")
+        case .arrow: return tr("箭头", "Arrow")
+        case .mosaic: return tr("打码", "Redact")
         }
     }
 
@@ -129,7 +129,7 @@ final class AnnotationCanvasView: NSView {
         }
         setAccessibilityElement(true)
         setAccessibilityRole(.image)
-        setAccessibilityLabel("截图画布")
+        setAccessibilityLabel(tr("截图画布", "Screenshot canvas"))
     }
 
     @available(*, unavailable)

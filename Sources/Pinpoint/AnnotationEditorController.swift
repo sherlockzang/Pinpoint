@@ -237,29 +237,29 @@ final class AnnotationEditorController: NSWindowController, NSWindowDelegate, NS
         configureActionToolbarItem(
             undoToolbarItem,
             symbol: "arrow.uturn.backward",
-            label: "撤销",
-            toolTip: "撤销 (⌘Z)",
+            label: tr("撤销", "Undo"),
+            toolTip: tr("撤销 (⌘Z)", "Undo (⌘Z)"),
             action: #selector(handleUndo)
         )
         configureActionToolbarItem(
             redoToolbarItem,
             symbol: "arrow.uturn.forward",
-            label: "重做",
-            toolTip: "重做 (⇧⌘Z)",
+            label: tr("重做", "Redo"),
+            toolTip: tr("重做 (⇧⌘Z)", "Redo (⇧⌘Z)"),
             action: #selector(handleRedo)
         )
         configureActionToolbarItem(
             deleteToolbarItem,
             symbol: "trash",
-            label: "删除",
-            toolTip: "删除选中的标注或打码 (⌫)",
+            label: tr("删除", "Delete"),
+            toolTip: tr("删除选中的标注或打码 (⌫)", "Delete the selected annotation or redaction (⌫)"),
             action: #selector(handleDeleteSelected)
         )
         configureActionToolbarItem(
             clearToolbarItem,
             symbol: "eraser",
-            label: "清空",
-            toolTip: "清空全部标注",
+            label: tr("清空", "Clear"),
+            toolTip: tr("清空全部标注", "Remove all annotations"),
             action: #selector(handleClearAll)
         )
 
@@ -312,7 +312,7 @@ final class AnnotationEditorController: NSWindowController, NSWindowDelegate, NS
         switch itemIdentifier {
         case Self.toolsItemID:
             let item = NSToolbarItem(itemIdentifier: itemIdentifier)
-            item.label = "工具"
+            item.label = tr("工具", "Tools")
             item.view = toolSegment
             return item
         case Self.ocrStatusItemID:
@@ -368,16 +368,16 @@ final class AnnotationEditorController: NSWindowController, NSWindowDelegate, NS
         statusLabel.stringValue = ""
         statusLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
-        let copyImageButton = NSButton(title: "仅复制图片", target: self, action: #selector(handleCopyImageOnly))
+        let copyImageButton = NSButton(title: tr("仅复制图片", "Copy Image"), target: self, action: #selector(handleCopyImageOnly))
         copyImageButton.bezelStyle = .rounded
 
-        let copyTextButton = NSButton(title: "仅复制文本", target: self, action: #selector(handleCopyTextOnly))
+        let copyTextButton = NSButton(title: tr("仅复制文本", "Copy Text"), target: self, action: #selector(handleCopyTextOnly))
         copyTextButton.bezelStyle = .rounded
 
-        let cancelButton = NSButton(title: "取消", target: self, action: #selector(handleCancel))
+        let cancelButton = NSButton(title: tr("取消", "Cancel"), target: self, action: #selector(handleCancel))
         cancelButton.bezelStyle = .rounded
 
-        let copyAIButton = NSButton(title: "复制给 AI ⌘↵", target: self, action: #selector(handleCopyForAI))
+        let copyAIButton = NSButton(title: tr("复制给 AI ⌘↵", "Copy for AI ⌘↵"), target: self, action: #selector(handleCopyForAI))
         copyAIButton.bezelStyle = .rounded
         copyAIButton.keyEquivalent = "" // Handled in AnnotationPanel.performKeyEquivalent so ⌘↵ works in text fields.
         if #available(macOS 11.0, *) {
@@ -468,7 +468,7 @@ final class AnnotationEditorController: NSWindowController, NSWindowDelegate, NS
             self.annotationDocument.redactions.append(region)
             self.refreshMetadata()
             self.syncAllUI()
-            self.showTemporaryStatus("已打码，导出图和指令里都不会出现这里的内容")
+            self.showTemporaryStatus(tr("已打码，导出图和指令里都不会出现这里的内容", "Redacted in both the image and the instructions"))
         }
 
         canvasView.onSelectAnnotation = { [weak self] id in
@@ -502,7 +502,7 @@ final class AnnotationEditorController: NSWindowController, NSWindowDelegate, NS
         }
 
         canvasView.onZoomChanged = { [weak self] zoom in
-            self?.showTemporaryStatus(zoom > 1 ? "\(Int((zoom * 100).rounded()))%  ·  ⌘0 适合窗口" : "适合窗口")
+            self?.showTemporaryStatus(zoom > 1 ? tr("\(Int((zoom * 100).rounded()))%  ·  ⌘0 适合窗口", "\(Int((zoom * 100).rounded()))%  ·  ⌘0 to fit") : tr("适合窗口", "Fit to window"))
         }
 
         sidebarView.onSelectItem = { [weak self] id in
@@ -540,7 +540,7 @@ final class AnnotationEditorController: NSWindowController, NSWindowDelegate, NS
     func beginOCRIfEnabled() {
         guard config.enableAutoOCR else { return }
         ocrSpinner.startAnimation(nil)
-        ocrStatusLabel.stringValue = "正在识别文字…"
+        ocrStatusLabel.stringValue = tr("正在识别文字…", "Recognizing text…")
 
         let image = baseImage
         let logicalSize = annotationDocument.geometry.logicalSize
@@ -550,7 +550,7 @@ final class AnnotationEditorController: NSWindowController, NSWindowDelegate, NS
             guard let self else { return }
             self.ocrBlocks = blocks
             self.ocrSpinner.stopAnimation(nil)
-            self.ocrStatusLabel.stringValue = blocks.isEmpty ? "" : "已识别 \(blocks.count) 处文字"
+            self.ocrStatusLabel.stringValue = blocks.isEmpty ? "" : tr("已识别 \(blocks.count) 处文字", "Text found: \(blocks.count)")
 
             // Fill in annotations created before recognition finished.
             let before = self.annotationDocument.annotations
@@ -714,27 +714,27 @@ final class AnnotationEditorController: NSWindowController, NSWindowDelegate, NS
         annotationDocument.redactions.removeAll()
         selectedID = nil
         syncAllUI()
-        showTemporaryStatus("已清空，⌘Z 可恢复")
+        showTemporaryStatus(tr("已清空，⌘Z 可恢复", "Cleared. ⌘Z to restore"))
     }
 
     @objc private func handleCopyImageOnly() {
         sidebarView.commitActiveEdits()
         let image = baseImage
         let document = annotationDocument
-        showStatus("正在导出…")
+        showStatus(tr("正在导出…", "Exporting…"))
         Task { [weak self] in
             let png = await Task.detached(priority: .userInitiated) {
                 AnnotationRenderer.render(baseImage: image, document: document).flatMap(AnnotationRenderer.encodePNG)
             }.value
             guard let self else { return }
             guard let png else {
-                self.showTemporaryStatus("导出失败")
+                self.showTemporaryStatus(tr("导出失败", "Export failed"))
                 return
             }
             let pb = NSPasteboard.general
             pb.clearContents()
             pb.setData(png, forType: .png)
-            self.showTemporaryStatus("已复制标注图")
+            self.showTemporaryStatus(tr("已复制标注图", "Image copied"))
         }
     }
 
@@ -766,7 +766,7 @@ final class AnnotationEditorController: NSWindowController, NSWindowDelegate, NS
                 if closeWhenDone {
                     self.onFinish?()
                 } else {
-                    self.showTemporaryStatus("已复制修改指令，截图已保存")
+                    self.showTemporaryStatus(tr("已复制修改指令，截图已保存", "Instructions copied, image saved"))
                 }
                 return
             }
@@ -817,10 +817,10 @@ final class AnnotationEditorController: NSWindowController, NSWindowDelegate, NS
             return
         }
         let alert = NSAlert()
-        alert.messageText = "放弃这次批注？"
-        alert.informativeText = "这些批注还没有复制或导出，关闭后无法找回。"
-        alert.addButton(withTitle: "继续编辑")
-        let discard = alert.addButton(withTitle: "放弃")
+        alert.messageText = tr("放弃这次批注？", "Discard these annotations?")
+        alert.informativeText = tr("这些批注还没有复制或导出，关闭后无法找回。", "They have not been copied or exported, and cannot be recovered after closing.")
+        alert.addButton(withTitle: tr("继续编辑", "Keep Editing"))
+        let discard = alert.addButton(withTitle: tr("放弃", "Discard"))
         discard.hasDestructiveAction = true
         alert.beginSheetModal(for: window) { [weak self] response in
             if response == .alertSecondButtonReturn {
@@ -911,9 +911,9 @@ final class AnnotationEditorController: NSWindowController, NSWindowDelegate, NS
         guard let window else { return }
         let alert = NSAlert()
         alert.alertStyle = .warning
-        alert.messageText = "截图没有保存成功"
-        alert.informativeText = "请检查保存目录是否可写、磁盘空间是否足够：\n\(storage.capturesDirectory.path)"
-        alert.addButton(withTitle: "好")
+        alert.messageText = tr("截图没有保存成功", "The screenshot could not be saved")
+        alert.informativeText = tr("请检查保存目录是否可写、磁盘空间是否足够：\n\(storage.capturesDirectory.path)", "Check that this folder is writable and the disk has enough space:\n\(storage.capturesDirectory.path)")
+        alert.addButton(withTitle: tr("好", "OK"))
         alert.beginSheetModal(for: window)
     }
 

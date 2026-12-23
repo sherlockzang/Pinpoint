@@ -77,10 +77,10 @@ public enum BadgeColorTheme: String, Codable, CaseIterable, Sendable {
 
     public var displayName: String {
         switch self {
-        case .vermilion: return "朱红（高对比）"
-        case .orange: return "活力橙"
-        case .blue: return "系统蓝"
-        case .purple: return "优雅紫"
+        case .vermilion: return tr("朱红（高对比）", "Vermilion (high contrast)")
+        case .orange: return tr("活力橙", "Orange")
+        case .blue: return tr("系统蓝", "Blue")
+        case .purple: return tr("优雅紫", "Purple")
         }
     }
 
@@ -113,12 +113,12 @@ public enum AutoCleanupPolicy: String, Codable, CaseIterable, Sendable {
 
     public var displayName: String {
         switch self {
-        case .never: return "不自动清理"
-        case .days3: return "清理 3 天前的截图"
-        case .days7: return "清理 7 天前的截图（推荐）"
-        case .days30: return "清理 30 天前的截图"
-        case .keepLatest30: return "仅保留最近 30 张"
-        case .keepLatest100: return "仅保留最近 100 张"
+        case .never: return tr("不自动清理", "Keep forever")
+        case .days3: return tr("清理 3 天前的截图", "Delete after 3 days")
+        case .days7: return tr("清理 7 天前的截图（推荐）", "Delete after 7 days (recommended)")
+        case .days30: return tr("清理 30 天前的截图", "Delete after 30 days")
+        case .keepLatest30: return tr("仅保留最近 30 张", "Keep the latest 30")
+        case .keepLatest100: return tr("仅保留最近 100 张", "Keep the latest 100")
         }
     }
 
@@ -148,6 +148,7 @@ public struct PinpointConfig: Codable, Equatable, Sendable {
     public var closeAfterCopyForAI: Bool
     public var maxRecentHistoryCount: Int
     public var autoCleanupPolicy: AutoCleanupPolicy
+    public var language: AppLanguage
 
     public static var defaultCapturesDirectoryURL: URL {
         FileManager.default.homeDirectoryForCurrentUser
@@ -166,7 +167,8 @@ public struct PinpointConfig: Codable, Equatable, Sendable {
         badgeTheme: BadgeColorTheme = .vermilion,
         closeAfterCopyForAI: Bool = true,
         maxRecentHistoryCount: Int = 20,
-        autoCleanupPolicy: AutoCleanupPolicy = .days7
+        autoCleanupPolicy: AutoCleanupPolicy = .days7,
+        language: AppLanguage = .system
     ) {
         self.captureShortcut = captureShortcut
         self.capturesDirectoryPath = capturesDirectoryPath
@@ -175,6 +177,7 @@ public struct PinpointConfig: Codable, Equatable, Sendable {
         self.closeAfterCopyForAI = closeAfterCopyForAI
         self.maxRecentHistoryCount = max(1, min(100, maxRecentHistoryCount))
         self.autoCleanupPolicy = autoCleanupPolicy
+        self.language = language
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -185,6 +188,7 @@ public struct PinpointConfig: Codable, Equatable, Sendable {
         case closeAfterCopyForAI
         case maxRecentHistoryCount
         case autoCleanupPolicy
+        case language
     }
 
     public init(from decoder: Decoder) throws {
@@ -197,6 +201,8 @@ public struct PinpointConfig: Codable, Equatable, Sendable {
         let rawMax = try container.decodeIfPresent(Int.self, forKey: .maxRecentHistoryCount) ?? 20
         self.maxRecentHistoryCount = max(1, min(100, rawMax))
         self.autoCleanupPolicy = try container.decodeIfPresent(AutoCleanupPolicy.self, forKey: .autoCleanupPolicy) ?? .days7
+        // Settings saved before 1.0 come from a Chinese-only version.
+        self.language = try container.decodeIfPresent(AppLanguage.self, forKey: .language) ?? .chinese
     }
 
     public var capturesDirectoryURL: URL {
@@ -234,6 +240,20 @@ public final class PinpointConfigStore: @unchecked Sendable {
     public func save(_ config: PinpointConfig) {
         guard let data = try? encoder.encode(config) else { return }
         defaults.set(data, forKey: Self.configKey)
+    }
+
+    /// Versions before 1.0 only existed in Chinese. Someone updating with untouched settings has no saved
+    /// language, so without this their interface would switch to the system language.
+    /// The answer is saved on the first launch: later on, a new user has captures too.
+    public func keepChineseWhenUpdating(hasEarlierCaptures: @autoclosure () -> Bool) {
+        guard defaults.data(forKey: Self.configKey) == nil else { return }
+        let language: AppLanguage = hasEarlierCaptures() ? .chinese : .system
+        update { $0.language = language }
+    }
+
+    /// Applies the saved language to this process.
+    public func applyLanguage() {
+        Localization.use(load().language.resolved())
     }
 
     @discardableResult

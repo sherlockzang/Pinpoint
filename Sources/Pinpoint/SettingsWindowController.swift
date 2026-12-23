@@ -6,18 +6,20 @@ import PinpointCore
 final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     private var config: PinpointConfig
 
+    private let languagePopup = NSPopUpButton()
     private let shortcutButton = ShortcutRecorderButton()
     private let capturesPathLabel = NSTextField(labelWithString: "")
     private let themePopup = NSPopUpButton()
     private let cleanupPopup = NSPopUpButton()
     private let cleanupFeedbackLabel = NSTextField(labelWithString: "")
-    private let autoOCRCheckbox = NSButton(checkboxWithTitle: "自动识别截图里的文字，写进修改指令（离线）", target: nil, action: nil)
-    private let closeAfterCopyCheckbox = NSButton(checkboxWithTitle: "「复制给 AI」后关闭批注窗口", target: nil, action: nil)
-    private let loginItemCheckbox = NSButton(checkboxWithTitle: "登录时自动启动 Pinpoint", target: nil, action: nil)
+    private let autoOCRCheckbox = NSButton(checkboxWithTitle: tr("自动识别截图里的文字，写进修改指令（离线）", "Recognize text in screenshots and add it to the instructions (offline)"), target: nil, action: nil)
+    private let closeAfterCopyCheckbox = NSButton(checkboxWithTitle: tr("「复制给 AI」后关闭批注窗口", "Close the window after Copy for AI"), target: nil, action: nil)
+    private let loginItemCheckbox = NSButton(checkboxWithTitle: tr("登录时自动启动 Pinpoint", "Open Pinpoint at login"), target: nil, action: nil)
     private let loginStatusLabel = NSTextField(labelWithString: "")
     private let permissionStatusLabel = NSTextField(labelWithString: "")
 
     var onUpdateConfig: ((@escaping (inout PinpointConfig) -> Void) -> Void)?
+    var onLanguageChange: (() -> Void)?
     var onClose: (() -> Void)?
 
     init(config: PinpointConfig) {
@@ -28,7 +30,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
             backing: .buffered,
             defer: false
         )
-        window.title = "Pinpoint 设置"
+        window.title = tr("Pinpoint 设置", "Pinpoint Settings")
         window.titlebarAppearsTransparent = true
         window.center()
         window.isReleasedWhenClosed = false
@@ -59,13 +61,30 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         root.edgeInsets = NSEdgeInsets(top: 16, left: 18, bottom: 18, right: 18)
         root.translatesAutoresizingMaskIntoConstraints = false
 
-        // 1. HotKey Section
+        // 1. General Section
+        let languageRow = NSStackView()
+        languageRow.orientation = .horizontal
+        languageRow.alignment = .centerY
+        languageRow.spacing = 8
+        let languageTitle = NSTextField(labelWithString: tr("语言", "Language"))
+        languageTitle.font = .systemFont(ofSize: 12.5)
+        alignTitle(languageTitle)
+        for language in AppLanguage.allCases {
+            languagePopup.addItem(withTitle: language.displayName)
+            languagePopup.lastItem?.representedObject = language.rawValue
+        }
+        languagePopup.target = self
+        languagePopup.action = #selector(handleLanguageChanged)
+        languageRow.addArrangedSubview(languageTitle)
+        languageRow.addArrangedSubview(languagePopup)
+        languageRow.addArrangedSubview(makeFlexSpacer())
+
         let hotKeyRow = NSStackView()
         hotKeyRow.orientation = .horizontal
         hotKeyRow.alignment = .centerY
         hotKeyRow.spacing = 8
 
-        let hotKeyTitle = NSTextField(labelWithString: "截图快捷键")
+        let hotKeyTitle = NSTextField(labelWithString: tr("截图快捷键", "Capture shortcut"))
         hotKeyTitle.font = .systemFont(ofSize: 12.5)
         hotKeyTitle.setContentHuggingPriority(.required, for: .horizontal)
 
@@ -74,7 +93,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
             self?.onUpdateConfig? { $0.captureShortcut = shortcut }
         }
 
-        let resetShortcutButton = NSButton(title: "恢复默认 (⌥A)", target: self, action: #selector(handleResetShortcut))
+        let resetShortcutButton = NSButton(title: tr("恢复默认 (⌥A)", "Reset (⌥A)"), target: self, action: #selector(handleResetShortcut))
         resetShortcutButton.bezelStyle = .rounded
         resetShortcutButton.controlSize = .small
 
@@ -83,13 +102,13 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         hotKeyRow.addArrangedSubview(makeFlexSpacer())
         hotKeyRow.addArrangedSubview(resetShortcutButton)
 
-        let hotKeyHint = NSTextField(wrappingLabelWithString: "点按上面的按钮，再按下新的组合键；按 Esc 取消。")
+        let hotKeyHint = NSTextField(wrappingLabelWithString: tr("点按上面的按钮，再按下新的组合键；按 Esc 取消。", "Click the shortcut, then press a new combination. Esc cancels."))
         hotKeyHint.font = .systemFont(ofSize: 11)
         hotKeyHint.textColor = .secondaryLabelColor
         alignTitle(hotKeyTitle)
         hotKeyHint.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
-        root.addArrangedSubview(makeCard(title: "快捷键", content: [hotKeyRow, hotKeyHint]))
+        root.addArrangedSubview(makeCard(title: tr("通用", "General"), content: [languageRow, hotKeyRow, hotKeyHint]))
 
         // 2. Capture & Output Section
         let pathRow = NSStackView()
@@ -97,7 +116,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         pathRow.alignment = .centerY
         pathRow.spacing = 8
 
-        let pathTitle = NSTextField(labelWithString: "保存位置")
+        let pathTitle = NSTextField(labelWithString: tr("保存位置", "Save to"))
         pathTitle.font = .systemFont(ofSize: 12.5)
         pathTitle.setContentHuggingPriority(.required, for: .horizontal)
 
@@ -106,11 +125,11 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         capturesPathLabel.textColor = .secondaryLabelColor
         capturesPathLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
-        let openDirButton = NSButton(title: "打开", target: self, action: #selector(handleOpenCapturesDir))
+        let openDirButton = NSButton(title: tr("打开", "Open"), target: self, action: #selector(handleOpenCapturesDir))
         openDirButton.bezelStyle = .rounded
         openDirButton.controlSize = .small
 
-        let chooseDirButton = NSButton(title: "更改…", target: self, action: #selector(handleChooseCapturesDir))
+        let chooseDirButton = NSButton(title: tr("更改…", "Change…"), target: self, action: #selector(handleChooseCapturesDir))
         chooseDirButton.bezelStyle = .rounded
         chooseDirButton.controlSize = .small
 
@@ -124,7 +143,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         themeRow.orientation = .horizontal
         themeRow.alignment = .centerY
         themeRow.spacing = 8
-        let themeTitle = NSTextField(labelWithString: "编号颜色")
+        let themeTitle = NSTextField(labelWithString: tr("编号颜色", "Badge color"))
         themeTitle.font = .systemFont(ofSize: 12.5)
         themeTitle.setContentHuggingPriority(.required, for: .horizontal)
         themePopup.removeAllItems()
@@ -147,7 +166,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         cleanupRow.orientation = .horizontal
         cleanupRow.alignment = .centerY
         cleanupRow.spacing = 8
-        let cleanupTitle = NSTextField(labelWithString: "清理旧截图")
+        let cleanupTitle = NSTextField(labelWithString: tr("清理旧截图", "Old captures"))
         cleanupTitle.font = .systemFont(ofSize: 12.5)
         cleanupTitle.setContentHuggingPriority(.required, for: .horizontal)
         cleanupPopup.removeAllItems()
@@ -158,7 +177,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         cleanupPopup.target = self
         cleanupPopup.action = #selector(handleCleanupPolicyChanged)
 
-        let cleanupNowButton = NSButton(title: "立即清理", target: self, action: #selector(handleCleanupNow))
+        let cleanupNowButton = NSButton(title: tr("立即清理", "Clean Up Now"), target: self, action: #selector(handleCleanupNow))
         cleanupNowButton.bezelStyle = .rounded
         cleanupNowButton.controlSize = .small
 
@@ -172,7 +191,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         cleanupFeedbackLabel.isHidden = true
 
         for title in [pathTitle, themeTitle, cleanupTitle] { alignTitle(title) }
-        root.addArrangedSubview(makeCard(title: "截图与批注", content: [pathRow, themeRow, cleanupRow, cleanupFeedbackLabel, autoOCRCheckbox, closeAfterCopyCheckbox]))
+        root.addArrangedSubview(makeCard(title: tr("截图与批注", "Capture & Annotation"), content: [pathRow, themeRow, cleanupRow, cleanupFeedbackLabel, autoOCRCheckbox, closeAfterCopyCheckbox]))
 
         // 3. System & Permissions Section
         loginItemCheckbox.target = self
@@ -186,7 +205,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         permRow.spacing = 8
 
         permissionStatusLabel.font = .systemFont(ofSize: 12)
-        let openPermButton = NSButton(title: "前往系统设置…", target: self, action: #selector(handleOpenPermissionSettings))
+        let openPermButton = NSButton(title: tr("前往系统设置…", "System Settings…"), target: self, action: #selector(handleOpenPermissionSettings))
         openPermButton.bezelStyle = .rounded
         openPermButton.controlSize = .small
 
@@ -194,7 +213,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         permRow.addArrangedSubview(makeFlexSpacer())
         permRow.addArrangedSubview(openPermButton)
 
-        root.addArrangedSubview(makeCard(title: "系统与权限", content: [loginItemCheckbox, loginStatusLabel, permRow]))
+        root.addArrangedSubview(makeCard(title: tr("系统与权限", "System & Permissions"), content: [loginItemCheckbox, loginStatusLabel, permRow]))
 
         for card in root.arrangedSubviews {
             card.widthAnchor.constraint(equalTo: root.widthAnchor, constant: -36).isActive = true
@@ -226,7 +245,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
 
     /// Gives every row title the same width so the controls line up in one column.
     private func alignTitle(_ title: NSTextField) {
-        title.widthAnchor.constraint(equalToConstant: 78).isActive = true
+        title.widthAnchor.constraint(equalToConstant: Localization.current == .english ? 108 : 78).isActive = true
     }
 
     private func makeFlexSpacer() -> NSView {
@@ -287,6 +306,9 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
 
     private func applyConfig(_ config: PinpointConfig) {
         shortcutButton.shortcut = config.captureShortcut
+        if let idx = AppLanguage.allCases.firstIndex(of: config.language) {
+            languagePopup.selectItem(at: idx)
+        }
         capturesPathLabel.stringValue = config.capturesDirectoryURL.path
         if let idx = BadgeColorTheme.allCases.firstIndex(of: config.badgeTheme) {
             themePopup.selectItem(at: idx)
@@ -305,10 +327,10 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         loginStatusLabel.isHidden = !LoginItemManager.needsAttention
 
         if ScreenCaptureService.hasScreenRecordingPermission() {
-            permissionStatusLabel.stringValue = "屏幕录制权限：已授权"
+            permissionStatusLabel.stringValue = tr("屏幕录制权限：已授权", "Screen Recording: allowed")
             permissionStatusLabel.textColor = .systemGreen
         } else {
-            permissionStatusLabel.stringValue = "屏幕录制权限：未授权"
+            permissionStatusLabel.stringValue = tr("屏幕录制权限：未授权", "Screen Recording: not allowed")
             permissionStatusLabel.textColor = .systemOrange
         }
         fitWindowToContent()
@@ -320,6 +342,14 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     }
 
     // MARK: - Actions
+
+    @objc private func handleLanguageChanged() {
+        guard let raw = languagePopup.selectedItem?.representedObject as? String,
+              let language = AppLanguage(rawValue: raw), language != config.language else { return }
+        config.language = language
+        onUpdateConfig? { $0.language = language }
+        onLanguageChange?()
+    }
 
     @objc private func handleResetShortcut() {
         let def = HotKeyShortcut.defaultCapture
@@ -341,7 +371,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         panel.allowsMultipleSelection = false
         panel.canCreateDirectories = true
         panel.directoryURL = config.capturesDirectoryURL
-        panel.prompt = "选择目录"
+        panel.prompt = tr("选择目录", "Choose")
 
         if panel.runModal() == .OK, let url = panel.url {
             config.capturesDirectoryPath = url.path
@@ -366,7 +396,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
 
     @objc private func handleCleanupNow() {
         guard config.autoCleanupPolicy != .never else {
-            showCleanupFeedback("请先选择自动清理规则")
+            showCleanupFeedback(tr("请先选择自动清理规则", "Choose a cleanup rule first"))
             return
         }
         let storage = CaptureStorage(capturesDirectory: config.capturesDirectoryURL)
@@ -376,7 +406,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
             let sizeText = mb >= 0.1
                 ? String(format: "%.1f MB", mb)
                 : "\(max(1, Int((Double(result.freedBytes) / 1024.0).rounded()))) KB"
-            showCleanupFeedback("已清理 \(result.removedFiles) 张旧截图（释放 \(sizeText)）")
+            showCleanupFeedback(tr("已清理 \(result.removedFiles) 张旧截图（释放 \(sizeText)）", "Removed \(result.removedFiles) old captures (\(sizeText) freed)"))
             DistributedNotificationCenter.default().postNotificationName(
                 PinpointIPC.historyUpdatedNotification,
                 object: nil,
@@ -384,7 +414,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
                 deliverImmediately: true
             )
         } else {
-            showCleanupFeedback("当前没有需要清理的旧截图")
+            showCleanupFeedback(tr("当前没有需要清理的旧截图", "Nothing to clean up"))
         }
     }
 
@@ -450,7 +480,7 @@ private final class ShortcutRecorderButton: NSButton {
     }
 
     private func updateTitle() {
-        title = isRecording ? "请按下快捷键…" : shortcut.displayString
+        title = isRecording ? tr("请按下快捷键…", "Press shortcut…") : shortcut.displayString
     }
 
     @objc private func toggleRecording() {

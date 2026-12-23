@@ -95,6 +95,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc private func handleConfigChanged() {
+        configStore.applyLanguage()
         registerConfiguredHotKey()
     }
 

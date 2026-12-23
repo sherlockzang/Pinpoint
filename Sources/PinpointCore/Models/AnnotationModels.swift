@@ -8,9 +8,9 @@ public enum AnnotationKind: String, Codable, Equatable, Sendable, CaseIterable {
 
     public var displayName: String {
         switch self {
-        case .pin: return "单点"
-        case .box: return "区域"
-        case .arrow: return "箭头"
+        case .pin: return tr("单点", "Pin")
+        case .box: return tr("区域", "Area")
+        case .arrow: return tr("箭头", "Arrow")
         }
     }
 }

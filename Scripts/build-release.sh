@@ -33,6 +33,7 @@ chmod 755 "$MACOS_DIR/Pinpoint"
 strip -x "$MACOS_DIR/Pinpoint" || true
 cp -f "$ROOT_DIR/Resources/Info.plist" "$CONTENTS_DIR/Info.plist"
 cp -f "$ROOT_DIR/Resources/AppIcon.icns" "$RESOURCES_DIR/AppIcon.icns"
+cp -R "$ROOT_DIR/Resources/zh-Hans.lproj" "$ROOT_DIR/Resources/en.lproj" "$RESOURCES_DIR/"
 
 echo "[4/5] 代码签名并校验..."
 SIGN_IDENTITY="${PINPOINT_SIGN_IDENTITY:-}"

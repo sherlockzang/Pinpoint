@@ -1,5 +1,6 @@
 import Foundation
 import ServiceManagement
+import PinpointCore
 
 @MainActor
 enum LoginItemManager {
@@ -14,13 +15,13 @@ enum LoginItemManager {
     static var statusDescription: String {
         switch SMAppService.mainApp.status {
         case .enabled:
-            return "已启用开机自启"
+            return tr("已启用开机自启", "Opens at login")
         case .requiresApproval:
-            return "需要在「系统设置 → 登录项」中手动允许"
+            return tr("需要在「系统设置 → 登录项」中手动允许", "Allow it in System Settings → Login Items")
         case .notRegistered, .notFound:
-            return "未启用"
+            return tr("未启用", "Off")
         @unknown default:
-            return "状态未知"
+            return tr("状态未知", "Unknown")
         }
     }
 

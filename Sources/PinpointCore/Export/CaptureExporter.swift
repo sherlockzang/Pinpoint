@@ -61,7 +61,7 @@ public struct CaptureExporter: Sendable {
             createdAt: document.createdAt,
             imagePath: document.imagePath,
             rawImagePath: document.rawImagePath,
-            appName: document.sourceContext?.appName ?? "屏幕区域",
+            appName: document.sourceContext?.appName ?? tr("屏幕区域", "Screen area"),
             windowTitle: document.sourceContext?.windowTitle,
             annotationCount: document.annotations.count,
             markdownPrompt: MarkdownPromptGenerator.generate(for: document),

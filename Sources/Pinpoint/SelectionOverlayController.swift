@@ -253,7 +253,7 @@ private final class SelectionOverlayView: NSView {
     private static let loupeRadius = 5
     private static let loupeSide: CGFloat = 132
     private static let loupeFooter: CGFloat = 34
-    private static let hintText = "拖动框选  ·  单击截取窗口  ·  ↩ 整个屏幕  ·  C 复制色值  ·  Esc 取消"
+    private static let hintText = tr("拖动框选  ·  单击截取窗口  ·  ↩ 整个屏幕  ·  C 复制色值  ·  Esc 取消", "Drag to select  ·  Click a window  ·  ↩ Full screen  ·  C Copy color  ·  Esc Cancel")
 
     private let display: CapturedDisplay
     private let windowsInfo: [WindowInfoSnapshot]
@@ -574,7 +574,7 @@ private final class SelectionOverlayView: NSView {
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(sampledColor.hex, forType: .string)
         withoutAnimation {
-            hintPill.setText("已复制色值 \(sampledColor.hex)")
+            hintPill.setText(tr("已复制色值 \(sampledColor.hex)", "Copied \(sampledColor.hex)"))
             hintPill.place(at: CGPoint(x: (bounds.width - hintPill.layer.bounds.width) / 2, y: 44))
             hintPill.layer.isHidden = false
         }

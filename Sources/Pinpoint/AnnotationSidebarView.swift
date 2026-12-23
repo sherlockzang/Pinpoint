@@ -7,7 +7,7 @@ final class AnnotationSidebarView: NSView {
     private let metaSummaryLabel = NSTextField(labelWithString: "")
     private let scrollView = NSScrollView()
     private let rowsStack = NSStackView()
-    private let emptyHintLabel = NSTextField(wrappingLabelWithString: "在截图上点击或拖动来添加批注\n\n1 单点   2 框选   3 箭头   4 打码\n写完意见按 ↩ 回到画布，⌘↩ 复制给 AI")
+    private let emptyHintLabel = NSTextField(wrappingLabelWithString: tr("在截图上点击或拖动来添加批注\n\n1 单点   2 框选   3 箭头   4 打码\n写完意见按 ↩ 回到画布，⌘↩ 复制给 AI", "Click or drag on the screenshot to annotate\n\n1 Pin   2 Box   3 Arrow   4 Redact\n↩ returns to the canvas, ⌘↩ copies for AI"))
     private let globalNoteField = NSTextField()
 
     private var rowViewsByID: [UUID: AnnotationRowView] = [:]
@@ -121,11 +121,11 @@ final class AnnotationSidebarView: NSView {
         noteContainer.translatesAutoresizingMaskIntoConstraints = false
         noteContainer.setContentHuggingPriority(.required, for: .vertical)
 
-        let noteTitle = NSTextField(labelWithString: "整体补充说明（可选）")
+        let noteTitle = NSTextField(labelWithString: tr("整体补充说明（可选）", "Overall note (optional)"))
         noteTitle.font = .systemFont(ofSize: 11, weight: .medium)
         noteTitle.textColor = .secondaryLabelColor
 
-        globalNoteField.placeholderString = "例如：保持深色模式对比度与现有间距风格"
+        globalNoteField.placeholderString = tr("例如：保持深色模式对比度与现有间距风格", "e.g. Keep the current spacing and contrast")
         globalNoteField.font = .systemFont(ofSize: 12)
         globalNoteField.bezelStyle = .roundedBezel
         globalNoteField.delegate = self
@@ -176,11 +176,11 @@ final class AnnotationSidebarView: NSView {
         if let ctx = sourceContext {
             headerLabel.stringValue = ctx.shortSummary
         } else {
-            headerLabel.stringValue = "屏幕区域截图"
+            headerLabel.stringValue = tr("屏幕区域截图", "Screen area")
         }
         var summary = "\(Int(geometry.logicalSize.width.rounded()))×\(Int(geometry.logicalSize.height.rounded())) pt · @\(geometry.scaleLabel)"
         if redactionCount > 0 {
-            summary += " · \(redactionCount) 处打码"
+            summary += tr(" · \(redactionCount) 处打码", " · \(redactionCount) redacted")
         }
         metaSummaryLabel.stringValue = summary
     }
@@ -337,11 +337,11 @@ private final class AnnotationRowView: NSView, NSTextFieldDelegate {
         kindLabel.font = .systemFont(ofSize: 11, weight: .semibold)
         kindLabel.textColor = .secondaryLabelColor
 
-        deleteButton.image = NSImage(systemSymbolName: "xmark", accessibilityDescription: "删除标注")
+        deleteButton.image = NSImage(systemSymbolName: "xmark", accessibilityDescription: tr("删除标注", "Delete annotation"))
         deleteButton.isBordered = false
         deleteButton.bezelStyle = .inline
         deleteButton.contentTintColor = .secondaryLabelColor
-        deleteButton.toolTip = "删除这条批注"
+        deleteButton.toolTip = tr("删除这条批注", "Delete this annotation")
         deleteButton.target = self
         deleteButton.action = #selector(handleDelete)
 
@@ -350,7 +350,7 @@ private final class AnnotationRowView: NSView, NSTextFieldDelegate {
         topRow.addArrangedSubview(makeRowSpacer())
         topRow.addArrangedSubview(deleteButton)
 
-        commentField.placeholderString = "写下修改意见，如：圆角改为 8px"
+        commentField.placeholderString = tr("写下修改意见，如：圆角改为 8px", "What should change? e.g. 8px corners")
         commentField.font = .systemFont(ofSize: 12)
         commentField.bezelStyle = .roundedBezel
         commentField.delegate = self
@@ -375,7 +375,7 @@ private final class AnnotationRowView: NSView, NSTextFieldDelegate {
 
         hexLabel.font = .monospacedSystemFont(ofSize: 11, weight: .medium)
         hexLabel.isSelectable = true
-        hexLabel.toolTip = "采样点的 sRGB 色值，可选中复制"
+        hexLabel.toolTip = tr("采样点的 sRGB 色值，可选中复制", "sRGB color at the sampled point. Select to copy")
         hexLabel.textColor = .secondaryLabelColor
 
         metaRow.addArrangedSubview(coordsLabel)
@@ -469,7 +469,7 @@ private final class AnnotationRowView: NSView, NSTextFieldDelegate {
 
         if let ocr = item.ocrText?.trimmingCharacters(in: .whitespacesAndNewlines), !ocr.isEmpty {
             ocrLabel.isHidden = false
-            ocrLabel.stringValue = "附近文字「\(ocr)」"
+            ocrLabel.stringValue = tr("附近文字「\(ocr)」", "Text: “\(ocr)”")
             ocrLabel.toolTip = ocr
         } else {
             ocrLabel.isHidden = true

@@ -10,11 +10,11 @@ public enum ScreenCaptureError: LocalizedError, Sendable {
     public var errorDescription: String? {
         switch self {
         case .permissionDenied:
-            return "未授予「屏幕录制」权限，请在系统设置 → 隐私与安全性 → 屏幕录制中允许 Pinpoint。"
+            return tr("未授予「屏幕录制」权限，请在系统设置 → 隐私与安全性 → 屏幕录制中允许 Pinpoint。", "Pinpoint does not have Screen Recording permission. Allow it in System Settings → Privacy & Security → Screen Recording.")
         case .noDisplaysFound:
-            return "未检测到可截取的活跃显示器。"
+            return tr("未检测到可截取的活跃显示器。", "No active display was found.")
         case .captureFailed(let message):
-            return "截图失败：\(message)"
+            return tr("截图失败：\(message)", "Capture failed: \(message)")
         }
     }
 }
@@ -133,7 +133,7 @@ public enum ScreenCaptureService {
                 image: image
             )
         } catch {
-            throw ScreenCaptureError.captureFailed("显示器 \(displayID)：\(error.localizedDescription)")
+            throw ScreenCaptureError.captureFailed(tr("显示器 \(displayID)：\(error.localizedDescription)", "Display \(displayID): \(error.localizedDescription)"))
         }
     }
 

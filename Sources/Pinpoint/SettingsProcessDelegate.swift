@@ -12,6 +12,17 @@ final class SettingsProcessDelegate: NSObject, NSApplicationDelegate {
         NSApp.setActivationPolicy(.accessory)
         ProcessMenuSetup.installMinimalEditMenu()
 
+        showSettingsWindow()
+
+        DistributedNotificationCenter.default().addObserver(
+            self,
+            selector: #selector(handleFocusSettings),
+            name: PinpointIPC.focusSettingsNotification,
+            object: nil
+        )
+    }
+
+    private func showSettingsWindow(topLeft: NSPoint? = nil) {
         let controller = SettingsWindowController(config: configStore.load())
         controller.onUpdateConfig = { [weak self] updater in
             guard let self else { return }
@@ -23,21 +34,29 @@ final class SettingsProcessDelegate: NSObject, NSApplicationDelegate {
                 deliverImmediately: true
             )
         }
+        controller.onLanguageChange = { [weak self] in
+            self?.reopenInNewLanguage()
+        }
         controller.onClose = {
             NSApp.terminate(nil)
         }
         windowController = controller
-
-        DistributedNotificationCenter.default().addObserver(
-            self,
-            selector: #selector(handleFocusSettings),
-            name: PinpointIPC.focusSettingsNotification,
-            object: nil
-        )
+        if let topLeft { controller.window?.setFrameTopLeftPoint(topLeft) }
 
         NSApp.activate(ignoringOtherApps: true)
         controller.showWindow(nil)
         controller.window?.makeKeyAndOrderFront(nil)
+    }
+
+    /// Text is created with its views, so a language change builds the window again in the same place.
+    private func reopenInNewLanguage() {
+        configStore.applyLanguage()
+        ProcessMenuSetup.installMinimalEditMenu()
+        let previous = windowController
+        previous?.onClose = nil
+        let frame = previous?.window?.frame
+        showSettingsWindow(topLeft: frame.map { NSPoint(x: $0.minX, y: $0.maxY) })
+        previous?.close()
     }
 
     func applicationDidBecomeActive(_ notification: Notification) {
