@@ -77,6 +77,68 @@ public struct AnnotationItem: Identifiable, Codable, Equatable, Sendable {
     }
 }
 
+public enum BoxCorner: CaseIterable, Sendable {
+    case topLeft
+    case topRight
+    case bottomLeft
+    case bottomRight
+}
+
+extension AnnotationItem {
+    /// Smallest side a box can be drawn or resized to (logical points).
+    public static let minimumBoxSide: CGFloat = 6
+
+    /// Moves the whole annotation, stopping at the canvas edge without changing its shape.
+    public func moved(by delta: CGVector, within canvas: CGSize) -> AnnotationItem {
+        let extent: CGRect
+        switch kind {
+        case .pin:
+            extent = CGRect(origin: point, size: .zero)
+        case .box:
+            extent = rect
+        case .arrow:
+            let tail = tailPoint ?? point
+            extent = CGRect(x: min(point.x, tail.x), y: min(point.y, tail.y), width: abs(point.x - tail.x), height: abs(point.y - tail.y))
+        }
+        let dx = max(-extent.minX, min(canvas.width - extent.maxX, delta.dx))
+        let dy = max(-extent.minY, min(canvas.height - extent.maxY, delta.dy))
+
+        var result = self
+        result.point = CGPoint(x: point.x + dx, y: point.y + dy)
+        if let tailPoint {
+            result.tailPoint = CGPoint(x: tailPoint.x + dx, y: tailPoint.y + dy)
+        }
+        return result
+    }
+
+    /// Drags one corner of a box while the opposite corner stays put.
+    public func resized(corner: BoxCorner, to location: CGPoint, within canvas: CGSize) -> AnnotationItem {
+        guard kind == .box else { return self }
+        let r = rect
+        let fixed: CGPoint
+        switch corner {
+        case .topLeft: fixed = CGPoint(x: r.maxX, y: r.maxY)
+        case .topRight: fixed = CGPoint(x: r.minX, y: r.maxY)
+        case .bottomLeft: fixed = CGPoint(x: r.maxX, y: r.minY)
+        case .bottomRight: fixed = CGPoint(x: r.minX, y: r.minY)
+        }
+
+        func span(from anchor: CGFloat, to value: CGFloat, limit: CGFloat) -> (origin: CGFloat, length: CGFloat) {
+            let end = max(0, min(limit, value))
+            let length = max(Self.minimumBoxSide, abs(end - anchor))
+            let growsForward = end >= anchor ? anchor + length <= limit : anchor - length < 0
+            return (growsForward ? anchor : anchor - length, length)
+        }
+        let x = span(from: fixed.x, to: location.x, limit: canvas.width)
+        let y = span(from: fixed.y, to: location.y, limit: canvas.height)
+
+        var result = self
+        result.point = CGPoint(x: x.origin, y: y.origin)
+        result.size = CGSize(width: x.length, height: y.length)
+        return result
+    }
+}
+
 public struct RedactionRegion: Identifiable, Codable, Equatable, Sendable {
     public var id: UUID
     /// Top-left logical points within capture.
@@ -135,6 +197,21 @@ public struct AnnotationSnapshot: Equatable, Sendable {
     public init(annotations: [AnnotationItem], redactions: [RedactionRegion]) {
         self.annotations = annotations
         self.redactions = redactions
+    }
+}
+
+extension AnnotationSnapshot {
+    /// Undo and redo only cover shapes. Text typed since the snapshot was taken is carried over
+    /// so stepping back through the canvas never discards a comment.
+    public func keepingComments(from live: [AnnotationItem]) -> AnnotationSnapshot {
+        let comments = Dictionary(live.map { ($0.id, $0.comment) }, uniquingKeysWith: { _, latest in latest })
+        var result = self
+        for index in result.annotations.indices {
+            if let comment = comments[result.annotations[index].id] {
+                result.annotations[index].comment = comment
+            }
+        }
+        return result
     }
 }
 

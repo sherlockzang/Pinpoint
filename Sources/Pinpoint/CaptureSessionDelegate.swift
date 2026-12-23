@@ -18,6 +18,7 @@ final class CaptureSessionDelegate: NSObject, NSApplicationDelegate {
     private let configStore = PinpointConfigStore()
     private var overlayController: SelectionOverlayController?
     private var editorController: AnnotationEditorController?
+    private var isFinished = false
 
     init(mode: CaptureSessionMode) {
         self.mode = mode
@@ -41,6 +42,18 @@ final class CaptureSessionDelegate: NSObject, NSApplicationDelegate {
         case .reopen(let id):
             reopenExistingSession(id: id)
         }
+    }
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard !isFinished, let editorController, editorController.hasUnsavedWork else { return .terminateNow }
+        handleFocusCapture()
+        editorController.closeAfterConfirmation()
+        return .terminateCancel
+    }
+
+    private func finish() {
+        isFinished = true
+        NSApp.terminate(nil)
     }
 
     func applicationWillTerminate(_ notification: Notification) {
@@ -121,8 +134,8 @@ final class CaptureSessionDelegate: NSObject, NSApplicationDelegate {
             configStore: configStore,
             storage: storage
         )
-        editor.onFinish = {
-            NSApp.terminate(nil)
+        editor.onFinish = { [weak self] in
+            self?.finish()
         }
         editorController = editor
         NSApp.activate(ignoringOtherApps: true)
@@ -154,8 +167,8 @@ final class CaptureSessionDelegate: NSObject, NSApplicationDelegate {
             configStore: configStore,
             storage: storage
         )
-        editor.onFinish = {
-            NSApp.terminate(nil)
+        editor.onFinish = { [weak self] in
+            self?.finish()
         }
         editorController = editor
         NSApp.activate(ignoringOtherApps: true)

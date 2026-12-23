@@ -41,11 +41,12 @@ final class SelectionOverlayController {
                 backing: .buffered,
                 defer: false
             )
-            window.setFrame(appKitFrame, display: true)
+            window.setFrame(appKitFrame, display: false)
             window.level = .screenSaver
             window.isOpaque = true
             window.hasShadow = false
             window.backgroundColor = .black
+            window.animationBehavior = .none
             window.acceptsMouseMovedEvents = true
             window.isReleasedWhenClosed = false
             window.collectionBehavior = [
@@ -57,12 +58,14 @@ final class SelectionOverlayController {
 
             let view = SelectionOverlayView(
                 display: display,
+                windowsInfo: windowsInfo,
                 frame: NSRect(origin: .zero, size: appKitFrame.size)
             )
-            view.onFinishSelection = { [weak self] localTopLeftRect in
+            view.onFinishSelection = { [weak self] localTopLeftRect, pickedWindow in
                 self?.completeSelection(
                     on: display,
                     localTopLeftRect: localTopLeftRect,
+                    pickedWindow: pickedWindow,
                     windowsInfo: windowsInfo
                 )
             }
@@ -70,13 +73,20 @@ final class SelectionOverlayController {
                 self?.cancel()
             }
             window.contentView = view
+            window.initialFirstResponder = view
             window.orderFrontRegardless()
             windows.append(window)
         }
 
-        if let first = windows.first {
-            first.makeKeyAndOrderFront(nil)
+        // Keyboard input goes to the display under the pointer.
+        let mouse = NSEvent.mouseLocation
+        if let active = windows.first(where: { $0.frame.contains(mouse) }) ?? windows.first {
             NSApp.activate(ignoringOtherApps: true)
+            active.makeKeyAndOrderFront(nil)
+            active.makeFirstResponder(active.contentView)
+            if active.frame.contains(mouse) {
+                (active.contentView as? SelectionOverlayView)?.updateCursor(at: active.convertPoint(fromScreen: mouse))
+            }
         }
         NSCursor.crosshair.push()
     }
@@ -94,6 +104,7 @@ final class SelectionOverlayController {
     private func completeSelection(
         on display: CapturedDisplay,
         localTopLeftRect: CGRect,
+        pickedWindow: WindowInfoSnapshot?,
         windowsInfo: [WindowInfoSnapshot]
     ) {
         guard !finished else { return }
@@ -120,22 +131,29 @@ final class SelectionOverlayController {
             scaleFactor: display.scaleFactor
         )
 
-        let globalQuartzRect = CGRect(
-            x: display.quartzFrame.origin.x + localTopLeftRect.minX,
-            y: display.quartzFrame.origin.y + localTopLeftRect.minY,
-            width: localTopLeftRect.width,
-            height: localTopLeftRect.height
-        )
-
-        let sourceContext = WindowContextInspector.detectSourceWindow(
-            forSelectionQuartzRect: globalQuartzRect,
-            displayID: display.displayID,
-            scaleFactor: display.scaleFactor,
-            windows: windowsInfo,
-            bundleIdentifierResolver: { pid in
-                NSRunningApplication(processIdentifier: pid)?.bundleIdentifier
-            }
-        )
+        let resolveBundleID: (pid_t) -> String? = { pid in
+            NSRunningApplication(processIdentifier: pid)?.bundleIdentifier
+        }
+        let sourceContext: SourceWindowContext?
+        if let pickedWindow {
+            sourceContext = WindowContextInspector.sourceContext(
+                for: pickedWindow,
+                displayID: display.displayID,
+                scaleFactor: display.scaleFactor,
+                bundleIdentifierResolver: resolveBundleID
+            )
+        } else {
+            sourceContext = WindowContextInspector.detectSourceWindow(
+                forSelectionQuartzRect: localTopLeftRect.offsetBy(
+                    dx: display.quartzFrame.origin.x,
+                    dy: display.quartzFrame.origin.y
+                ),
+                displayID: display.displayID,
+                scaleFactor: display.scaleFactor,
+                windows: windowsInfo,
+                bundleIdentifierResolver: resolveBundleID
+            )
+        }
 
         let callback = onComplete
         onComplete = nil
@@ -172,26 +190,121 @@ private final class SelectionOverlayWindow: NSWindow {
     override var canBecomeMain: Bool { true }
 }
 
+/// Fonts used while the pointer moves. They live for the whole process on purpose: creating and releasing
+/// the monospaced system font on every frame makes CoreText raise "attempt to insert nil object"
+/// after a few hundred frames on macOS 27.4, which used to close the app in the middle of a selection.
+@MainActor
+private enum OverlayText {
+    static let pill = attributes(.monospacedDigitSystemFont(ofSize: 11.5, weight: .semibold), .white)
+    static let hex = attributes(.monospacedSystemFont(ofSize: 12, weight: .semibold), .white)
+    static let tag = attributes(.systemFont(ofSize: 9, weight: .medium), NSColor.white.withAlphaComponent(0.6))
+    static let hint = attributes(.systemFont(ofSize: 12.5, weight: .medium), .white)
+
+    private static func attributes(_ font: NSFont, _ color: NSColor) -> [NSAttributedString.Key: Any] {
+        [.font: font, .foregroundColor: color]
+    }
+}
+
+/// Rounded dark label used for the size readout and the shortcut hint.
+@MainActor
+private final class PillLayer {
+    let layer = CALayer()
+    private let textLayer = CATextLayer()
+    private let attributes: [NSAttributedString.Key: Any]
+    private let padding: CGSize
+    private(set) var text = ""
+
+    init(attributes: [NSAttributedString.Key: Any], padding: CGSize, cornerRadius: CGFloat, scale: CGFloat) {
+        self.attributes = attributes
+        self.padding = padding
+        layer.backgroundColor = NSColor.black.withAlphaComponent(0.78).cgColor
+        layer.borderColor = NSColor.white.withAlphaComponent(0.18).cgColor
+        layer.borderWidth = 0.75
+        layer.cornerRadius = cornerRadius
+        layer.cornerCurve = .continuous
+        textLayer.contentsScale = scale
+        layer.addSublayer(textLayer)
+        layer.isHidden = true
+    }
+
+    func setText(_ newText: String) {
+        guard newText != text else { return }
+        text = newText
+        let string = NSAttributedString(string: newText, attributes: attributes)
+        let size = string.size()
+        let textSize = CGSize(width: ceil(size.width), height: ceil(size.height))
+        textLayer.string = string
+        textLayer.frame = CGRect(x: padding.width, y: padding.height, width: textSize.width, height: textSize.height)
+        layer.bounds = CGRect(x: 0, y: 0, width: textSize.width + padding.width * 2, height: textSize.height + padding.height * 2)
+    }
+
+    func place(at origin: CGPoint) {
+        layer.anchorPoint = .zero
+        layer.position = CGPoint(x: origin.x.rounded(), y: origin.y.rounded())
+    }
+}
+
+/// Frozen screenshot plus selection chrome. Everything is a CALayer: the screenshot is uploaded once,
+/// and moving the pointer only repositions a few small layers instead of repainting the whole display.
 @MainActor
 private final class SelectionOverlayView: NSView {
+    private static let accent = NSColor(srgbRed: 1.0, green: 0.23, blue: 0.19, alpha: 1.0).cgColor
+    private static let dragThreshold: CGFloat = 4
+    private static let loupeRadius = 5
+    private static let loupeSide: CGFloat = 132
+    private static let loupeFooter: CGFloat = 34
+    private static let hintText = "拖动框选  ·  单击截取窗口  ·  ↩ 整个屏幕  ·  C 复制色值  ·  Esc 取消"
+
     private let display: CapturedDisplay
+    private let windowsInfo: [WindowInfoSnapshot]
+    private let captureGeometry: CaptureGeometry
     private var trackingArea: NSTrackingArea?
 
     private var cursorPoint: NSPoint?
     private var dragStart: NSPoint?
     private var dragCurrent: NSPoint?
-    private var cachedLoupePatch: CGImage?
-    private var cachedLoupeHex: String = "#000000"
-    private var cachedLoupeColor: SRGBColor = SRGBColor(red: 0, green: 0, blue: 0)
+    private var hovered: (window: WindowInfoSnapshot, rect: CGRect)?
+    private var sampledColor = SRGBColor(red: 0, green: 0, blue: 0)
     private var lastSampledPixel: (x: Int, y: Int)?
+    private var highlightedRect: CGRect?
+    private var isClosing = false
 
-    var onFinishSelection: ((CGRect) -> Void)?
+    private let imageLayer = CALayer()
+    private let scrimLayer = CAShapeLayer()
+    private let verticalLine = CAShapeLayer()
+    private let horizontalLine = CAShapeLayer()
+    private let selectionLayer = CAShapeLayer()
+    private let selectionDashLayer = CAShapeLayer()
+    private let handlesLayer = CAShapeLayer()
+    private let sizePill: PillLayer
+    private let hintPill: PillLayer
+    private let loupeLayer = CALayer()
+    private let loupeCard = CALayer()
+    private let loupePixels = CALayer()
+    private let loupeSwatch = CALayer()
+    private let loupeHex = CATextLayer()
+
+    /// Reports the selection in top-left points, plus the window when it was picked with a click.
+    var onFinishSelection: ((CGRect, WindowInfoSnapshot?) -> Void)?
     var onCancel: (() -> Void)?
 
-    init(display: CapturedDisplay, frame: NSRect) {
+    init(display: CapturedDisplay, windowsInfo: [WindowInfoSnapshot], frame: NSRect) {
         self.display = display
+        self.windowsInfo = windowsInfo
+        self.captureGeometry = CaptureGeometry(
+            logicalSize: display.logicalSize,
+            pixelSize: CGSize(width: display.image.width, height: display.image.height),
+            scaleFactor: display.scaleFactor
+        )
+        self.sizePill = PillLayer(attributes: OverlayText.pill, padding: CGSize(width: 8, height: 4), cornerRadius: 6, scale: display.scaleFactor)
+        self.hintPill = PillLayer(attributes: OverlayText.hint, padding: CGSize(width: 16, height: 9), cornerRadius: 12, scale: display.scaleFactor)
         super.init(frame: frame)
         wantsLayer = true
+        layerContentsRedrawPolicy = .never
+        withoutAnimation {
+            buildLayers()
+            refresh()
+        }
     }
 
     @available(*, unavailable)
@@ -200,6 +313,127 @@ private final class SelectionOverlayView: NSView {
     }
 
     override var acceptsFirstResponder: Bool { true }
+
+    // MARK: - Layers
+
+    private func buildLayers() {
+        guard let root = layer else { return }
+        let scale = display.scaleFactor
+
+        imageLayer.frame = bounds
+        imageLayer.contents = display.image
+        imageLayer.contentsGravity = .resize
+
+        scrimLayer.fillColor = NSColor.black.withAlphaComponent(0.34).cgColor
+        scrimLayer.fillRule = .evenOdd
+
+        for line in [verticalLine, horizontalLine] {
+            line.strokeColor = NSColor.white.withAlphaComponent(0.55).cgColor
+            line.lineWidth = 1
+            line.lineDashPattern = [4, 3]
+        }
+        let vertical = CGMutablePath()
+        vertical.move(to: .zero)
+        vertical.addLine(to: CGPoint(x: 0, y: bounds.height))
+        verticalLine.path = vertical
+        let horizontal = CGMutablePath()
+        horizontal.move(to: .zero)
+        horizontal.addLine(to: CGPoint(x: bounds.width, y: 0))
+        horizontalLine.path = horizontal
+
+        for shape in [selectionLayer, selectionDashLayer] {
+            shape.fillColor = nil
+        }
+        selectionDashLayer.strokeColor = Self.accent
+        selectionDashLayer.lineDashPattern = [5, 4]
+        handlesLayer.fillColor = NSColor.white.cgColor
+        handlesLayer.strokeColor = NSColor.black.withAlphaComponent(0.45).cgColor
+        handlesLayer.lineWidth = 0.75
+
+        hintPill.setText(Self.hintText)
+        hintPill.place(at: CGPoint(x: (bounds.width - hintPill.layer.bounds.width) / 2, y: 44))
+        buildLoupe(scale: scale)
+
+        let order: [CALayer] = [
+            imageLayer, scrimLayer, verticalLine, horizontalLine,
+            selectionLayer, selectionDashLayer, handlesLayer,
+            hintPill.layer, sizePill.layer, loupeLayer
+        ]
+        for sublayer in order {
+            sublayer.contentsScale = scale
+            root.addSublayer(sublayer)
+        }
+        imageLayer.contentsScale = 1
+    }
+
+    private func buildLoupe(scale: CGFloat) {
+        let size = CGSize(width: Self.loupeSide, height: Self.loupeSide + Self.loupeFooter)
+        let frame = CGRect(origin: .zero, size: size)
+        loupeLayer.anchorPoint = .zero
+        loupeLayer.bounds = frame
+        loupeLayer.shadowPath = CGPath(roundedRect: frame, cornerWidth: 11, cornerHeight: 11, transform: nil)
+        loupeLayer.shadowColor = NSColor.black.cgColor
+        loupeLayer.shadowOpacity = 0.45
+        loupeLayer.shadowRadius = 8
+        loupeLayer.shadowOffset = CGSize(width: 0, height: -3)
+
+        loupeCard.frame = frame
+        loupeCard.backgroundColor = NSColor(srgbRed: 0.1, green: 0.1, blue: 0.12, alpha: 0.96).cgColor
+        loupeCard.borderColor = NSColor.white.withAlphaComponent(0.26).cgColor
+        loupeCard.borderWidth = 1
+        loupeCard.cornerRadius = 11
+        loupeCard.masksToBounds = true
+        loupeLayer.addSublayer(loupeCard)
+
+        // Square grid, so one screen pixel is shown as one square cell.
+        loupePixels.frame = CGRect(x: 0, y: Self.loupeFooter, width: Self.loupeSide, height: Self.loupeSide)
+        loupePixels.magnificationFilter = .nearest
+        loupePixels.contentsGravity = .resize
+        loupeCard.addSublayer(loupePixels)
+
+        let cell = Self.loupeSide / CGFloat(Self.loupeRadius * 2 + 1)
+        let reticle = CAShapeLayer()
+        reticle.path = CGPath(
+            rect: CGRect(
+                x: cell * CGFloat(Self.loupeRadius),
+                y: Self.loupeFooter + cell * CGFloat(Self.loupeRadius),
+                width: cell,
+                height: cell
+            ),
+            transform: nil
+        )
+        reticle.fillColor = nil
+        reticle.strokeColor = Self.accent
+        reticle.lineWidth = 1.5
+        reticle.contentsScale = scale
+        loupeCard.addSublayer(reticle)
+
+        loupeSwatch.frame = CGRect(x: 10, y: 10, width: 14, height: 14)
+        loupeSwatch.cornerRadius = 3.5
+        loupeSwatch.borderColor = NSColor.white.withAlphaComponent(0.45).cgColor
+        loupeSwatch.borderWidth = 0.75
+        loupeCard.addSublayer(loupeSwatch)
+
+        loupeHex.frame = CGRect(x: 30, y: 9, width: 66, height: 16)
+        loupeHex.contentsScale = scale
+        loupeCard.addSublayer(loupeHex)
+
+        let tag = CATextLayer()
+        tag.string = NSAttributedString(string: "sRGB", attributes: OverlayText.tag)
+        tag.frame = CGRect(x: Self.loupeSide - 32, y: 11, width: 26, height: 12)
+        tag.contentsScale = scale
+        loupeCard.addSublayer(tag)
+        loupeLayer.isHidden = true
+    }
+
+    private func withoutAnimation(_ changes: () -> Void) {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        changes()
+        CATransaction.commit()
+    }
+
+    // MARK: - Events
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
@@ -216,12 +450,22 @@ private final class SelectionOverlayView: NSView {
         trackingArea = area
     }
 
+    override func resetCursorRects() {
+        addCursorRect(bounds, cursor: .crosshair)
+    }
+
     override func keyDown(with event: NSEvent) {
-        if event.keyCode == 53 { // Escape
+        guard !isClosing else { return }
+        switch event.keyCode {
+        case 53: // Escape
             onCancel?()
-            return
+        case 36, 76: // Return, Enter
+            onFinishSelection?(CGRect(origin: .zero, size: display.logicalSize), nil)
+        case 8 where event.modifierFlags.intersection([.command, .control, .option]).isEmpty: // C
+            copyColorAndClose()
+        default:
+            super.keyDown(with: event)
         }
-        super.keyDown(with: event)
     }
 
     override func rightMouseDown(with event: NSEvent) {
@@ -230,14 +474,15 @@ private final class SelectionOverlayView: NSView {
 
     override func mouseEntered(with event: NSEvent) {
         window?.makeKey()
+        window?.makeFirstResponder(self)
         updateCursor(from: event)
     }
 
     override func mouseExited(with event: NSEvent) {
-        if dragStart == nil {
-            cursorPoint = nil
-            needsDisplay = true
-        }
+        guard dragStart == nil else { return }
+        cursorPoint = nil
+        hovered = nil
+        withoutAnimation { refresh() }
     }
 
     override func mouseMoved(with event: NSEvent) {
@@ -245,13 +490,15 @@ private final class SelectionOverlayView: NSView {
     }
 
     override func mouseDown(with event: NSEvent) {
+        guard !isClosing else { return }
         let p = clampedPoint(convert(event.locationInWindow, from: nil))
+        updateCursor(at: p)
         dragStart = p
         dragCurrent = p
-        updateCursor(at: p)
     }
 
     override func mouseDragged(with event: NSEvent) {
+        guard dragStart != nil else { return }
         let p = clampedPoint(convert(event.locationInWindow, from: nil))
         dragCurrent = p
         updateCursor(at: p)
@@ -259,56 +506,81 @@ private final class SelectionOverlayView: NSView {
 
     override func mouseUp(with event: NSEvent) {
         guard let start = dragStart else { return }
-        let end = clampedPoint(convert(event.locationInWindow, from: nil))
+        dragCurrent = clampedPoint(convert(event.locationInWindow, from: nil))
+        let selection = activeSelectionRect
+        let travelled = hypot((dragCurrent?.x ?? start.x) - start.x, (dragCurrent?.y ?? start.y) - start.y)
         dragStart = nil
         dragCurrent = nil
 
-        let appKitRect = CGRect(
-            x: min(start.x, end.x),
-            y: min(start.y, end.y),
-            width: abs(end.x - start.x),
-            height: abs(end.y - start.y)
-        )
-
-        if appKitRect.width >= 4 && appKitRect.height >= 4 {
-            let topLeftRect = CoordinateMapper.appKitLocalRectToTopLeft(
-                appKitRect,
-                containerHeight: bounds.height
-            )
-            onFinishSelection?(topLeftRect)
+        if let selection, selection.width >= Self.dragThreshold, selection.height >= Self.dragThreshold {
+            onFinishSelection?(topLeft(selection), nil)
+        } else if travelled < Self.dragThreshold, let hovered {
+            onFinishSelection?(topLeft(hovered.rect), hovered.window)
         } else {
-            needsDisplay = true
+            withoutAnimation { refresh() }
         }
     }
 
     private func updateCursor(from event: NSEvent) {
-        let p = clampedPoint(convert(event.locationInWindow, from: nil))
-        updateCursor(at: p)
+        updateCursor(at: clampedPoint(convert(event.locationInWindow, from: nil)))
     }
 
-    private func updateCursor(at point: NSPoint) {
+    func updateCursor(at point: NSPoint) {
+        guard !isClosing else { return }
         cursorPoint = point
-        let topLeft = CoordinateMapper.appKitLocalPointToTopLeft(point, containerHeight: bounds.height)
-        let geom = CaptureGeometry(
-            logicalSize: display.logicalSize,
-            pixelSize: CGSize(width: display.image.width, height: display.image.height),
-            scaleFactor: display.scaleFactor
-        )
-        let px = CoordinateMapper.logicalPointToPixel(topLeft, geometry: geom)
-        if lastSampledPixel?.x != px.x || lastSampledPixel?.y != px.y {
-            lastSampledPixel = px
-            if let sampled = ColorSampler.sampleSRGBPatch(
-                from: display.image,
-                centerPixelX: px.x,
-                centerPixelY: px.y,
-                radius: 5
-            ) {
-                cachedLoupePatch = sampled.patchImage
-                cachedLoupeColor = sampled.centerColor
-                cachedLoupeHex = sampled.centerColor.hex
-            }
+        let local = CoordinateMapper.appKitLocalPointToTopLeft(point, containerHeight: bounds.height)
+        if dragStart == nil {
+            hovered = selectableWindow(atLocalTopLeft: local)
         }
-        needsDisplay = true
+        withoutAnimation {
+            sampleColor(at: local)
+            refresh()
+        }
+    }
+
+    private func sampleColor(at local: CGPoint) {
+        let px = CoordinateMapper.logicalPointToPixel(local, geometry: captureGeometry)
+        guard lastSampledPixel?.x != px.x || lastSampledPixel?.y != px.y else { return }
+        lastSampledPixel = px
+        guard let sampled = ColorSampler.sampleSRGBPatch(
+            from: display.image,
+            centerPixelX: px.x,
+            centerPixelY: px.y,
+            radius: Self.loupeRadius
+        ) else { return }
+
+        loupePixels.contents = sampled.patchImage
+        if sampled.centerColor != sampledColor || loupeHex.string == nil {
+            sampledColor = sampled.centerColor
+            let rgb = sampledColor.normalizedComponents
+            loupeSwatch.backgroundColor = CGColor(srgbRed: rgb.r, green: rgb.g, blue: rgb.b, alpha: 1)
+            loupeHex.string = NSAttributedString(string: sampledColor.hex, attributes: OverlayText.hex)
+        }
+    }
+
+    private func selectableWindow(atLocalTopLeft local: CGPoint) -> (window: WindowInfoSnapshot, rect: CGRect)? {
+        let origin = display.quartzFrame.origin
+        let global = CGPoint(x: local.x + origin.x, y: local.y + origin.y)
+        guard let window = WindowContextInspector.selectableWindow(at: global, in: windowsInfo) else { return nil }
+        let localRect = window.bounds.offsetBy(dx: -origin.x, dy: -origin.y)
+        let visible = CoordinateMapper.cgRectFromTopLeft(localRect, containerHeight: bounds.height).intersection(bounds)
+        guard visible.width >= Self.dragThreshold, visible.height >= Self.dragThreshold else { return nil }
+        return (window, visible)
+    }
+
+    private func copyColorAndClose() {
+        guard cursorPoint != nil else { return }
+        isClosing = true
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(sampledColor.hex, forType: .string)
+        withoutAnimation {
+            hintPill.setText("已复制色值 \(sampledColor.hex)")
+            hintPill.place(at: CGPoint(x: (bounds.width - hintPill.layer.bounds.width) / 2, y: 44))
+            hintPill.layer.isHidden = false
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) { [weak self] in
+            self?.onCancel?()
+        }
     }
 
     private func clampedPoint(_ p: NSPoint) -> NSPoint {
@@ -318,220 +590,134 @@ private final class SelectionOverlayView: NSView {
         )
     }
 
+    private func topLeft(_ rect: CGRect) -> CGRect {
+        CoordinateMapper.appKitLocalRectToTopLeft(rect, containerHeight: bounds.height)
+    }
+
+    /// The dragged rectangle once the pointer has moved far enough to not be a click.
     private var activeSelectionRect: CGRect? {
         guard let start = dragStart, let current = dragCurrent else { return nil }
-        let r = CGRect(
+        guard hypot(current.x - start.x, current.y - start.y) >= Self.dragThreshold else { return nil }
+        return CGRect(
             x: min(start.x, current.x),
             y: min(start.y, current.y),
             width: abs(current.x - start.x),
             height: abs(current.y - start.y)
         )
-        return (r.width >= 1 || r.height >= 1) ? r : nil
     }
 
-    override func draw(_ dirtyRect: NSRect) {
-        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
+    // MARK: - Layout of the chrome
 
-        // 1. Frozen screenshot background
-        ctx.draw(display.image, in: bounds)
+    private func refresh() {
+        let selection = activeSelectionRect
+        let highlight = selection ?? hovered?.rect
+        updateHighlight(highlight, isSelection: selection != nil)
+        updateSizePill(selection: selection)
+        updateCrosshair(dimmed: selection != nil)
+        updateLoupe()
+        updateHint(isDragging: selection != nil)
+    }
 
-        // 2. Dimmed scrim with cutout for active selection
-        let scrimPath = CGMutablePath()
-        scrimPath.addRect(bounds)
-        if let sel = activeSelectionRect {
-            scrimPath.addRect(sel)
+    private func updateHighlight(_ rect: CGRect?, isSelection: Bool) {
+        handlesLayer.isHidden = !isSelection
+        selectionDashLayer.isHidden = !isSelection
+        selectionLayer.lineWidth = isSelection ? 1.5 : 3
+        selectionLayer.strokeColor = isSelection
+            ? NSColor.white.withAlphaComponent(0.95).cgColor
+            : NSColor.controlAccentColor.cgColor
+        guard rect != highlightedRect || scrimLayer.path == nil else { return }
+        highlightedRect = rect
+
+        let scrim = CGMutablePath()
+        scrim.addRect(bounds)
+        if let rect { scrim.addRect(rect) }
+        scrimLayer.path = scrim
+
+        guard let rect else {
+            selectionLayer.path = nil
+            selectionDashLayer.path = nil
+            handlesLayer.path = nil
+            return
         }
-        ctx.saveGState()
-        ctx.addPath(scrimPath)
-        ctx.setFillColor(NSColor.black.withAlphaComponent(0.32).cgColor)
-        ctx.fillPath(using: .evenOdd)
-        ctx.restoreGState()
-
-        // 3. Crosshair lines (before drag or subtly during drag)
-        if let cursor = cursorPoint {
-            ctx.saveGState()
-            ctx.setStrokeColor(NSColor.white.withAlphaComponent(activeSelectionRect == nil ? 0.55 : 0.30).cgColor)
-            ctx.setLineWidth(1.0)
-            ctx.setLineDash(phase: 0, lengths: [4, 3])
-            ctx.move(to: CGPoint(x: cursor.x, y: 0))
-            ctx.addLine(to: CGPoint(x: cursor.x, y: bounds.height))
-            ctx.move(to: CGPoint(x: 0, y: cursor.y))
-            ctx.addLine(to: CGPoint(x: bounds.width, y: cursor.y))
-            ctx.strokePath()
-            ctx.restoreGState()
-        }
-
-        // 4. Selection border, corner handles, and live dimension pill
-        if let sel = activeSelectionRect {
-            ctx.saveGState()
-            ctx.setStrokeColor(NSColor.white.withAlphaComponent(0.95).cgColor)
-            ctx.setLineWidth(1.5)
-            ctx.stroke(sel)
-
-            ctx.setStrokeColor(NSColor(srgbRed: 1.0, green: 0.23, blue: 0.19, alpha: 1.0).cgColor)
-            ctx.setLineWidth(1.0)
-            ctx.setLineDash(phase: 0, lengths: [5, 4])
-            ctx.stroke(sel.insetBy(dx: -1.5, dy: -1.5))
-            ctx.restoreGState()
-
-            // Corner handles
-            let handleSize: CGFloat = 6
-            let corners = [
-                CGPoint(x: sel.minX, y: sel.minY),
-                CGPoint(x: sel.maxX, y: sel.minY),
-                CGPoint(x: sel.minX, y: sel.maxY),
-                CGPoint(x: sel.maxX, y: sel.maxY)
-            ]
-            ctx.saveGState()
-            ctx.setFillColor(NSColor.white.cgColor)
-            ctx.setStrokeColor(NSColor.black.withAlphaComponent(0.45).cgColor)
-            ctx.setLineWidth(0.75)
-            for c in corners {
-                let hr = CGRect(x: c.x - handleSize / 2, y: c.y - handleSize / 2, width: handleSize, height: handleSize)
-                ctx.fill(hr)
-                ctx.stroke(hr)
+        selectionLayer.path = CGPath(rect: rect, transform: nil)
+        selectionDashLayer.path = CGPath(rect: rect.insetBy(dx: -1.5, dy: -1.5), transform: nil)
+        let handles = CGMutablePath()
+        for x in [rect.minX, rect.maxX] {
+            for y in [rect.minY, rect.maxY] {
+                handles.addRect(CGRect(x: x - 3, y: y - 3, width: 6, height: 6))
             }
-            ctx.restoreGState()
-
-            drawDimensionHUD(for: sel)
         }
-
-        // 5. Magnifier loupe + live sRGB Hex readout near cursor
-        if let cursor = cursorPoint, let patch = cachedLoupePatch {
-            drawMagnifierLoupe(near: cursor, patch: patch, color: cachedLoupeColor, hex: cachedLoupeHex)
-        }
+        handlesLayer.path = handles
     }
 
-    private func drawDimensionHUD(for sel: CGRect) {
-        let lw = Int(sel.width.rounded())
-        let lh = Int(sel.height.rounded())
+    private func updateSizePill(selection: CGRect?) {
+        guard let rect = selection ?? hovered?.rect else {
+            sizePill.layer.isHidden = true
+            return
+        }
+        let points = "\(Int(rect.width.rounded())) × \(Int(rect.height.rounded()))"
         let scale = display.scaleFactor
-        let pw = Int((sel.width * scale).rounded())
-        let ph = Int((sel.height * scale).rounded())
-        let labelText = scale > 1.05 ? "\(lw) × \(lh) pt  (\(pw)×\(ph) px)" : "\(lw) × \(lh) px"
-
-        let attrs: [NSAttributedString.Key: Any] = [
-            .font: NSFont.monospacedDigitSystemFont(ofSize: 11.5, weight: .semibold),
-            .foregroundColor: NSColor.white
-        ]
-        let str = NSAttributedString(string: labelText, attributes: attrs)
-        let size = str.size()
-        let padX: CGFloat = 8
-        let padY: CGFloat = 4
-        let pillW = size.width + padX * 2
-        let pillH = size.height + padY * 2
-
-        var pillX = sel.minX
-        var pillY = sel.maxY + 8
-        if pillY + pillH > bounds.height - 8 {
-            pillY = max(8, sel.maxY - pillH - 8)
+        var text = points + " px"
+        if scale > 1.05 {
+            text = points + " pt  (\(Int((rect.width * scale).rounded()))×\(Int((rect.height * scale).rounded())) px)"
         }
-        if pillX + pillW > bounds.width - 8 {
-            pillX = bounds.width - pillW - 8
+        if selection == nil, let owner = hovered?.window.ownerName {
+            text = "\(owner)  ·  \(points)"
         }
-        pillX = max(8, pillX)
+        sizePill.setText(text)
+        let size = sizePill.layer.bounds.size
 
-        let pillRect = CGRect(x: pillX, y: pillY, width: pillW, height: pillH)
-        let path = NSBezierPath(roundedRect: pillRect, xRadius: 6, yRadius: 6)
-        NSColor.black.withAlphaComponent(0.78).setFill()
-        path.fill()
-        NSColor.white.withAlphaComponent(0.18).setStroke()
-        path.lineWidth = 0.75
-        path.stroke()
-
-        str.draw(at: NSPoint(x: pillX + padX, y: pillY + padY))
+        var y = rect.maxY + 8
+        if y + size.height > bounds.height - 8 {
+            y = max(8, rect.maxY - size.height - 8)
+        }
+        let x = max(8, min(bounds.width - size.width - 8, rect.minX))
+        sizePill.place(at: CGPoint(x: x, y: y))
+        sizePill.layer.isHidden = false
     }
 
-    private func drawMagnifierLoupe(near cursor: NSPoint, patch: CGImage, color: SRGBColor, hex: String) {
-        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
+    private func updateCrosshair(dimmed: Bool) {
+        guard let cursor = cursorPoint else {
+            verticalLine.isHidden = true
+            horizontalLine.isHidden = true
+            return
+        }
+        for line in [verticalLine, horizontalLine] {
+            line.isHidden = false
+            line.opacity = dimmed ? 0.55 : 1
+        }
+        verticalLine.position = CGPoint(x: cursor.x, y: 0)
+        horizontalLine.position = CGPoint(x: 0, y: cursor.y)
+    }
 
-        let loupeW: CGFloat = 132
-        let gridH: CGFloat = 99
-        let footerH: CGFloat = 34
-        let totalH = gridH + footerH
-        let offset: CGFloat = 20
-
-        var x = cursor.x + offset
-        var y = cursor.y - totalH - offset
-        if x + loupeW > bounds.width - 10 {
-            x = cursor.x - loupeW - offset
+    private func updateLoupe() {
+        guard let cursor = cursorPoint, loupePixels.contents != nil else {
+            loupeLayer.isHidden = true
+            return
+        }
+        let size = loupeLayer.bounds.size
+        let gap: CGFloat = 20
+        var x = cursor.x + gap
+        var y = cursor.y - size.height - gap
+        if x + size.width > bounds.width - 10 {
+            x = cursor.x - size.width - gap
         }
         if y < 10 {
-            y = cursor.y + offset
+            y = cursor.y + gap
         }
-        x = max(10, min(bounds.width - loupeW - 10, x))
-        y = max(10, min(bounds.height - totalH - 10, y))
+        loupeLayer.position = CGPoint(
+            x: max(10, min(bounds.width - size.width - 10, x)).rounded(),
+            y: max(10, min(bounds.height - size.height - 10, y)).rounded()
+        )
+        loupeLayer.isHidden = false
+    }
 
-        let cardRect = CGRect(x: x, y: y, width: loupeW, height: totalH)
-        let gridRect = CGRect(x: x, y: y + footerH, width: loupeW, height: gridH)
-
-        // Outer shadow & dark backing
-        ctx.saveGState()
-        let cardPath = CGPath(roundedRect: cardRect, cornerWidth: 10, cornerHeight: 10, transform: nil)
-        ctx.setShadow(offset: CGSize(width: 0, height: -3), blur: 10, color: NSColor.black.withAlphaComponent(0.45).cgColor)
-        ctx.addPath(cardPath)
-        ctx.setFillColor(NSColor(srgbRed: 0.1, green: 0.1, blue: 0.12, alpha: 0.96).cgColor)
-        ctx.fillPath()
-        ctx.restoreGState()
-
-        // Clip inside card
-        ctx.saveGState()
-        ctx.addPath(cardPath)
-        ctx.clip()
-
-        // Magnified nearest-neighbor pixel patch (11x11 -> loupeW x gridH)
-        ctx.saveGState()
-        ctx.interpolationQuality = .none
-        ctx.draw(patch, in: gridRect)
-        ctx.restoreGState()
-
-        // Center pixel reticle
-        let cellW = loupeW / 11.0
-        let cellH = gridH / 11.0
-        let centerCell = CGRect(x: gridRect.minX + cellW * 5.0, y: gridRect.minY + cellH * 5.0, width: cellW, height: cellH)
-        ctx.setStrokeColor(NSColor(srgbRed: 1.0, green: 0.23, blue: 0.19, alpha: 0.95).cgColor)
-        ctx.setLineWidth(1.5)
-        ctx.stroke(centerCell)
-
-        // Footer divider
-        ctx.setStrokeColor(NSColor.white.withAlphaComponent(0.14).cgColor)
-        ctx.setLineWidth(1.0)
-        ctx.move(to: CGPoint(x: x, y: y + footerH))
-        ctx.addLine(to: CGPoint(x: x + loupeW, y: y + footerH))
-        ctx.strokePath()
-
-        // Color swatch + sRGB Hex text + hint
-        let swatchRect = CGRect(x: x + 9, y: y + 10, width: 14, height: 14)
-        let swatchPath = CGPath(roundedRect: swatchRect, cornerWidth: 3.5, cornerHeight: 3.5, transform: nil)
-        let rgb = color.normalizedComponents
-        ctx.addPath(swatchPath)
-        ctx.setFillColor(NSColor(srgbRed: rgb.r, green: rgb.g, blue: rgb.b, alpha: 1.0).cgColor)
-        ctx.fillPath()
-        ctx.addPath(swatchPath)
-        ctx.setStrokeColor(NSColor.white.withAlphaComponent(0.45).cgColor)
-        ctx.setLineWidth(0.75)
-        ctx.strokePath()
-
-        let hexAttrs: [NSAttributedString.Key: Any] = [
-            .font: NSFont.monospacedSystemFont(ofSize: 11.5, weight: .semibold),
-            .foregroundColor: NSColor.white
-        ]
-        NSAttributedString(string: hex, attributes: hexAttrs).draw(at: NSPoint(x: x + 28, y: y + 10))
-
-        let tagAttrs: [NSAttributedString.Key: Any] = [
-            .font: NSFont.systemFont(ofSize: 8.5, weight: .medium),
-            .foregroundColor: NSColor.white.withAlphaComponent(0.55)
-        ]
-        NSAttributedString(string: "sRGB", attributes: tagAttrs).draw(at: NSPoint(x: x + loupeW - 30, y: y + 12))
-
-        ctx.restoreGState()
-
-        // Border stroke
-        ctx.saveGState()
-        ctx.addPath(cardPath)
-        ctx.setStrokeColor(NSColor.white.withAlphaComponent(0.24).cgColor)
-        ctx.setLineWidth(1.0)
-        ctx.strokePath()
-        ctx.restoreGState()
+    /// The hint steps aside while dragging and whenever the pointer needs the space it covers.
+    private func updateHint(isDragging: Bool) {
+        guard let cursor = cursorPoint, !isDragging else {
+            hintPill.layer.isHidden = true
+            return
+        }
+        hintPill.layer.isHidden = hintPill.layer.frame.insetBy(dx: -40, dy: -40).contains(cursor)
     }
 }

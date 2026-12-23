@@ -96,6 +96,8 @@ public final class CaptureStorage: @unchecked Sendable {
         try fileManager.createDirectory(at: capturesDirectory, withIntermediateDirectories: true)
         try fileManager.createDirectory(at: baseDirectory, withIntermediateDirectories: true)
         try fileManager.createDirectory(at: sessionsDirectory, withIntermediateDirectories: true)
+        // Sessions hold the original screenshot without redactions, so keep them private to this user.
+        try? fileManager.setAttributes([.posixPermissions: 0o700], ofItemAtPath: sessionsDirectory.path)
     }
 
     /// Generates a collision-safe PNG URL formatted as `YYYY-MM-DD_HHmmss.png` (or `_2.png`, `_3.png`...).

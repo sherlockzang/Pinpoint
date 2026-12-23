@@ -7,6 +7,10 @@ enum LoginItemManager {
         SMAppService.mainApp.status == .enabled
     }
 
+    static var needsAttention: Bool {
+        SMAppService.mainApp.status == .requiresApproval
+    }
+
     static var statusDescription: String {
         switch SMAppService.mainApp.status {
         case .enabled:

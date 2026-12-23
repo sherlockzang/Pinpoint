@@ -71,9 +71,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func registerConfiguredHotKey() {
         let config = configStore.load()
-        _ = hotKeyManager.register(shortcut: config.captureShortcut) { [weak self] in
+        let registered = hotKeyManager.register(shortcut: config.captureShortcut) { [weak self] in
             self?.launchCaptureProcess()
         }
+        menuBarController?.isShortcutRegistered = registered
         menuBarController?.updateShortcutTooltip(config.captureShortcut)
     }
 

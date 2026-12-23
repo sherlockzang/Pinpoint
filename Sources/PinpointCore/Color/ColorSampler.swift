@@ -17,10 +17,9 @@ public enum ColorSampler {
             return nil
         }
 
-        var pixel: [UInt8] = [0, 0, 0, 0]
         let bitmapInfo = CGBitmapInfo.byteOrder32Big.rawValue | CGImageAlphaInfo.premultipliedLast.rawValue
         guard let ctx = CGContext(
-            data: &pixel,
+            data: nil,
             width: 1,
             height: 1,
             bitsPerComponent: 8,
@@ -34,6 +33,7 @@ public enum ColorSampler {
         ctx.interpolationQuality = .none
         ctx.draw(pixelImage, in: CGRect(x: 0, y: 0, width: 1, height: 1))
 
+        guard let pixel = ctx.data?.assumingMemoryBound(to: UInt8.self) else { return nil }
         return unpremultipliedColor(r: pixel[0], g: pixel[1], b: pixel[2], a: pixel[3])
     }
 
@@ -70,11 +70,10 @@ public enum ColorSampler {
         let srcRect = CGRect(x: srcMinX, y: srcMinY, width: max(0, srcMaxX - srcMinX), height: max(0, srcMaxY - srcMinY))
 
         let bytesPerRow = side * 4
-        var buffer = [UInt8](repeating: 0, count: bytesPerRow * side)
         let bitmapInfo = CGBitmapInfo.byteOrder32Big.rawValue | CGImageAlphaInfo.premultipliedLast.rawValue
 
         guard let ctx = CGContext(
-            data: &buffer,
+            data: nil,
             width: side,
             height: side,
             bitsPerComponent: 8,
@@ -98,6 +97,7 @@ public enum ColorSampler {
             ctx.draw(cropped, in: CGRect(x: dstX, y: dstYBottom, width: srcRect.width, height: srcRect.height))
         }
 
+        guard let buffer = ctx.data?.assumingMemoryBound(to: UInt8.self) else { return nil }
         let centerIndex = (radius * side + radius) * 4
         let centerColor = unpremultipliedColor(
             r: buffer[centerIndex],

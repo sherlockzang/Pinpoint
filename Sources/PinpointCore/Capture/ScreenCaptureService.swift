@@ -77,46 +77,64 @@ public enum ScreenCaptureService {
             window.owningApplication?.processID == excludingPID
         }
 
-        var results: [CapturedDisplay] = []
-        results.reserveCapacity(content.displays.count)
-
-        for display in content.displays {
-            let displayID = display.displayID
-            let logicalSize = CGSize(width: CGFloat(display.width), height: CGFloat(display.height))
-            let quartzFrame = CGDisplayBounds(displayID)
-            let scale = max(1.0, displayScales[displayID] ?? inferredScaleFactor(for: displayID, logicalSize: logicalSize))
-
-            let filter = SCContentFilter(display: display, excludingWindows: excludedWindows)
-            let config = SCStreamConfiguration()
-            config.width = max(1, Int((logicalSize.width * scale).rounded()))
-            config.height = max(1, Int((logicalSize.height * scale).rounded()))
-            config.scalesToFit = false
-            config.showsCursor = false
-            config.captureResolution = .best
-            config.pixelFormat = kCVPixelFormatType_32BGRA
-
-            do {
-                let image = try await SCScreenshotManager.captureImage(
-                    contentFilter: filter,
-                    configuration: config
-                )
-                let actualScaleX = CGFloat(image.width) / max(1.0, logicalSize.width)
-                let effectiveScale = actualScaleX > 0.1 ? actualScaleX : scale
-                results.append(
-                    CapturedDisplay(
-                        displayID: displayID,
-                        quartzFrame: quartzFrame,
-                        logicalSize: logicalSize,
-                        scaleFactor: effectiveScale,
-                        image: image
-                    )
-                )
-            } catch {
-                throw ScreenCaptureError.captureFailed("显示器 \(displayID)：\(error.localizedDescription)")
+        // Capture every display at the same moment so multi-display setups do not wait one by one.
+        return try await withThrowingTaskGroup(of: (Int, CapturedDisplay).self) { group in
+            for (index, display) in content.displays.enumerated() {
+                let source = CaptureSource(display: display, excludedWindows: excludedWindows)
+                group.addTask {
+                    (index, try await capture(source, displayScales: displayScales))
+                }
             }
+            var results: [(Int, CapturedDisplay)] = []
+            for try await item in group {
+                results.append(item)
+            }
+            return results.sorted { $0.0 < $1.0 }.map(\.1)
         }
+    }
 
-        return results
+    /// ScreenCaptureKit's descriptors are immutable snapshots, so handing them to a child task is safe.
+    private struct CaptureSource: @unchecked Sendable {
+        let display: SCDisplay
+        let excludedWindows: [SCWindow]
+    }
+
+    private static func capture(
+        _ source: CaptureSource,
+        displayScales: [UInt32: CGFloat]
+    ) async throws -> CapturedDisplay {
+        let display = source.display
+        let displayID = display.displayID
+        let logicalSize = CGSize(width: CGFloat(display.width), height: CGFloat(display.height))
+        let quartzFrame = CGDisplayBounds(displayID)
+        let scale = max(1.0, displayScales[displayID] ?? inferredScaleFactor(for: displayID, logicalSize: logicalSize))
+
+        let filter = SCContentFilter(display: display, excludingWindows: source.excludedWindows)
+        let config = SCStreamConfiguration()
+        config.width = max(1, Int((logicalSize.width * scale).rounded()))
+        config.height = max(1, Int((logicalSize.height * scale).rounded()))
+        config.scalesToFit = false
+        config.showsCursor = false
+        config.captureResolution = .best
+        config.pixelFormat = kCVPixelFormatType_32BGRA
+
+        do {
+            let image = try await SCScreenshotManager.captureImage(
+                contentFilter: filter,
+                configuration: config
+            )
+            let actualScaleX = CGFloat(image.width) / max(1.0, logicalSize.width)
+            let effectiveScale = actualScaleX > 0.1 ? actualScaleX : scale
+            return CapturedDisplay(
+                displayID: displayID,
+                quartzFrame: quartzFrame,
+                logicalSize: logicalSize,
+                scaleFactor: effectiveScale,
+                image: image
+            )
+        } catch {
+            throw ScreenCaptureError.captureFailed("显示器 \(displayID)：\(error.localizedDescription)")
+        }
     }
 
     private static func inferredScaleFactor(for displayID: CGDirectDisplayID, logicalSize: CGSize) -> CGFloat {

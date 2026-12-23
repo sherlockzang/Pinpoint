@@ -79,6 +79,39 @@ public enum WindowContextInspector {
         return result
     }
 
+    /// Front-most window under a global Quartz point that a user would expect to capture with one click.
+    /// Covers normal windows, floating panels and open menus; skips the menu bar, Dock and tiny helper windows.
+    public static func selectableWindow(at point: CGPoint, in windows: [WindowInfoSnapshot]) -> WindowInfoSnapshot? {
+        windows.first { window in
+            let isOrdinary = (0..<20).contains(window.layer) || window.layer == popUpMenuLayer
+            return isOrdinary
+                && !window.ownerName.isEmpty
+                && !systemOwners.contains(window.ownerName)
+                && window.bounds.width >= 40
+                && window.bounds.height >= 40
+                && window.bounds.contains(point)
+        }
+    }
+
+    private static let popUpMenuLayer = 101
+    private static let systemOwners: Set<String> = ["Window Server", "Dock"]
+
+    public static func sourceContext(
+        for window: WindowInfoSnapshot,
+        displayID: UInt32,
+        scaleFactor: CGFloat,
+        bundleIdentifierResolver: (pid_t) -> String? = { _ in nil }
+    ) -> SourceWindowContext {
+        SourceWindowContext(
+            appName: window.ownerName,
+            windowTitle: window.windowTitle,
+            bundleIdentifier: bundleIdentifierResolver(window.ownerPID),
+            windowLogicalSize: window.bounds.size,
+            displayID: displayID,
+            scaleFactor: scaleFactor
+        )
+    }
+
     /// Selects the most likely source window behind a selection rectangle (in global Quartz coordinates).
     /// Prefers normal layer-0 windows containing the selection center; falls back to largest intersection ratio.
     public static func detectSourceWindow(
@@ -95,20 +128,17 @@ public enum WindowContextInspector {
         let normalCandidates = windows.filter {
             $0.layer == 0
                 && !$0.ownerName.isEmpty
-                && $0.ownerName != "Window Server"
-                && $0.ownerName != "Dock"
+                && !systemOwners.contains($0.ownerName)
                 && $0.alpha > 0.01
                 && $0.bounds.intersects(sel)
         }
 
         if let hit = normalCandidates.first(where: { $0.bounds.contains(center) }) {
-            return SourceWindowContext(
-                appName: hit.ownerName,
-                windowTitle: hit.windowTitle,
-                bundleIdentifier: bundleIdentifierResolver(hit.ownerPID),
-                windowLogicalSize: hit.bounds.size,
+            return sourceContext(
+                for: hit,
                 displayID: displayID,
-                scaleFactor: scaleFactor
+                scaleFactor: scaleFactor,
+                bundleIdentifierResolver: bundleIdentifierResolver
             )
         }
 
@@ -119,13 +149,11 @@ public enum WindowContextInspector {
         }
 
         if let best = bestByOverlap {
-            return SourceWindowContext(
-                appName: best.ownerName,
-                windowTitle: best.windowTitle,
-                bundleIdentifier: bundleIdentifierResolver(best.ownerPID),
-                windowLogicalSize: best.bounds.size,
+            return sourceContext(
+                for: best,
                 displayID: displayID,
-                scaleFactor: scaleFactor
+                scaleFactor: scaleFactor,
+                bundleIdentifierResolver: bundleIdentifierResolver
             )
         }
 
@@ -133,13 +161,11 @@ public enum WindowContextInspector {
         if let fallback = windows.first(where: {
             !$0.ownerName.isEmpty && $0.ownerName != "Window Server" && $0.bounds.contains(center)
         }) {
-            return SourceWindowContext(
-                appName: fallback.ownerName,
-                windowTitle: fallback.windowTitle,
-                bundleIdentifier: bundleIdentifierResolver(fallback.ownerPID),
-                windowLogicalSize: fallback.bounds.size,
+            return sourceContext(
+                for: fallback,
                 displayID: displayID,
-                scaleFactor: scaleFactor
+                scaleFactor: scaleFactor,
+                bundleIdentifierResolver: bundleIdentifierResolver
             )
         }
 

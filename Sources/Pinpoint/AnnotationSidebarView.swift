@@ -7,16 +7,18 @@ final class AnnotationSidebarView: NSView {
     private let metaSummaryLabel = NSTextField(labelWithString: "")
     private let scrollView = NSScrollView()
     private let rowsStack = NSStackView()
-    private let emptyHintLabel = NSTextField(wrappingLabelWithString: "点击左侧图片添加编号标注\n支持单点、框选、箭头和马赛克打码")
+    private let emptyHintLabel = NSTextField(wrappingLabelWithString: "在截图上点击或拖动来添加批注\n\n1 单点   2 框选   3 箭头   4 打码\n写完意见按 ↩ 回到画布，⌘↩ 复制给 AI")
     private let globalNoteField = NSTextField()
 
     private var rowViewsByID: [UUID: AnnotationRowView] = [:]
-    private var currentTheme: BadgeColorTheme = .vermilion
+    private var lastSelectedID: UUID?
 
     var onSelectItem: ((UUID) -> Void)?
     var onCommentChange: ((UUID, String) -> Void)?
     var onDeleteItem: ((UUID) -> Void)?
     var onGlobalNoteChange: ((String) -> Void)?
+    /// ↩ or Esc in a text field: hand the keyboard back to the canvas.
+    var onFinishTyping: (() -> Void)?
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -57,7 +59,7 @@ final class AnnotationSidebarView: NSView {
         headerLabel.maximumNumberOfLines = 1
         headerLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
-        metaSummaryLabel.font = .monospacedDigitSystemFont(ofSize: 10.5, weight: .regular)
+        metaSummaryLabel.font = .monospacedDigitSystemFont(ofSize: 11, weight: .regular)
         metaSummaryLabel.textColor = .secondaryLabelColor
 
         headerBox.addArrangedSubview(headerLabel)
@@ -104,7 +106,7 @@ final class AnnotationSidebarView: NSView {
 
         emptyHintLabel.alignment = .center
         emptyHintLabel.font = .systemFont(ofSize: 12)
-        emptyHintLabel.textColor = .tertiaryLabelColor
+        emptyHintLabel.textColor = .secondaryLabelColor
         emptyHintLabel.translatesAutoresizingMaskIntoConstraints = false
 
         let bottomDivider = NSBox()
@@ -120,7 +122,7 @@ final class AnnotationSidebarView: NSView {
         noteContainer.setContentHuggingPriority(.required, for: .vertical)
 
         let noteTitle = NSTextField(labelWithString: "整体补充说明（可选）")
-        noteTitle.font = .systemFont(ofSize: 10.5, weight: .medium)
+        noteTitle.font = .systemFont(ofSize: 11, weight: .medium)
         noteTitle.textColor = .secondaryLabelColor
 
         globalNoteField.placeholderString = "例如：保持深色模式对比度与现有间距风格"
@@ -196,61 +198,62 @@ final class AnnotationSidebarView: NSView {
         theme: BadgeColorTheme,
         focusID: UUID? = nil
     ) {
-        currentTheme = theme
         emptyHintLabel.isHidden = !annotations.isEmpty
 
-        // Reuse existing row views when IDs match so typing keeps focus seamlessly.
-        let existingIDs = rowsStack.arrangedSubviews.compactMap { ($0 as? AnnotationRowView)?.annotationID }
-        let newIDs = annotations.map(\.id)
-
-        if existingIDs == newIDs {
-            for (index, item) in annotations.enumerated() {
-                if let row = rowViewsByID[item.id] {
-                    row.configure(
-                        number: index + 1,
-                        item: item,
-                        geometry: geometry,
-                        theme: theme,
-                        isSelected: item.id == selectedID
-                    )
+        // Keep existing rows in place so the field being edited never loses focus or scroll position.
+        let currentIDs = Set(annotations.map(\.id))
+        for (id, row) in rowViewsByID where !currentIDs.contains(id) {
+            rowsStack.removeArrangedSubview(row)
+            row.removeFromSuperview()
+            rowViewsByID[id] = nil
+        }
+        for (index, item) in annotations.enumerated() {
+            let row = rowViewsByID[item.id] ?? makeRow(for: item.id)
+            let arranged = rowsStack.arrangedSubviews
+            if index >= arranged.count || arranged[index] !== row {
+                let isNew = row.superview == nil
+                rowsStack.insertArrangedSubview(row, at: index)
+                if isNew {
+                    row.widthAnchor.constraint(equalTo: rowsStack.widthAnchor, constant: -20).isActive = true
                 }
             }
-        } else {
-            for view in rowsStack.arrangedSubviews {
-                rowsStack.removeArrangedSubview(view)
-                view.removeFromSuperview()
-            }
-            rowViewsByID.removeAll()
-
-            for (index, item) in annotations.enumerated() {
-                let row = AnnotationRowView(annotationID: item.id)
-                row.configure(
-                    number: index + 1,
-                    item: item,
-                    geometry: geometry,
-                    theme: theme,
-                    isSelected: item.id == selectedID
-                )
-                row.onSelect = { [weak self] id in
-                    self?.onSelectItem?(id)
-                }
-                row.onCommentChange = { [weak self] id, text in
-                    self?.onCommentChange?(id, text)
-                }
-                row.onDelete = { [weak self] id in
-                    self?.onDeleteItem?(id)
-                }
-                rowsStack.addArrangedSubview(row)
-                row.widthAnchor.constraint(equalTo: rowsStack.widthAnchor, constant: -20).isActive = true
-                rowViewsByID[item.id] = row
-            }
+            row.configure(
+                number: index + 1,
+                item: item,
+                geometry: geometry,
+                theme: theme,
+                isSelected: item.id == selectedID
+            )
         }
 
+        let selectionChanged = selectedID != lastSelectedID
+        lastSelectedID = selectedID
         if let focusID, let row = rowViewsByID[focusID] {
             layoutSubtreeIfNeeded()
             row.scrollToVisible(row.bounds.insetBy(dx: 0, dy: -12))
             row.focusCommentField()
+        } else if selectionChanged, let selectedID, let row = rowViewsByID[selectedID] {
+            layoutSubtreeIfNeeded()
+            row.scrollToVisible(row.bounds.insetBy(dx: 0, dy: -12))
         }
+    }
+
+    private func makeRow(for id: UUID) -> AnnotationRowView {
+        let row = AnnotationRowView(annotationID: id)
+        row.onSelect = { [weak self] id in
+            self?.onSelectItem?(id)
+        }
+        row.onCommentChange = { [weak self] id, text in
+            self?.onCommentChange?(id, text)
+        }
+        row.onDelete = { [weak self] id in
+            self?.onDeleteItem?(id)
+        }
+        row.onFinishTyping = { [weak self] in
+            self?.onFinishTyping?()
+        }
+        rowViewsByID[id] = row
+        return row
     }
 
     func commitActiveEdits() {
@@ -263,6 +266,19 @@ extension AnnotationSidebarView: NSTextFieldDelegate {
         if (obj.object as? NSTextField) === globalNoteField {
             onGlobalNoteChange?(globalNoteField.stringValue)
         }
+    }
+
+    func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
+        guard TypingExit.matches(commandSelector) else { return false }
+        onFinishTyping?()
+        return true
+    }
+}
+
+/// Keys that end typing. Input methods consume ↩ and Esc themselves while composing Chinese text.
+private enum TypingExit {
+    static func matches(_ selector: Selector) -> Bool {
+        selector == #selector(NSResponder.insertNewline(_:)) || selector == #selector(NSResponder.cancelOperation(_:))
     }
 }
 
@@ -281,11 +297,14 @@ private final class AnnotationRowView: NSView, NSTextFieldDelegate {
     private let coordsLabel = NSTextField(labelWithString: "")
     private let colorSwatch = NSView()
     private let hexLabel = NSTextField(labelWithString: "")
-    private let ocrLabel = NSTextField(wrappingLabelWithString: "")
+    private let ocrLabel = NSTextField(labelWithString: "")
+    private var isSelected = false
+    private var swatchColor: SRGBColor?
 
     var onSelect: ((UUID) -> Void)?
     var onCommentChange: ((UUID, String) -> Void)?
     var onDelete: ((UUID) -> Void)?
+    var onFinishTyping: (() -> Void)?
 
     init(annotationID: UUID) {
         self.annotationID = annotationID
@@ -301,7 +320,7 @@ private final class AnnotationRowView: NSView, NSTextFieldDelegate {
     private func buildUI() {
         wantsLayer = true
         layer?.cornerRadius = 10
-        layer?.borderWidth = 1.0
+        layer?.cornerCurve = .continuous
         translatesAutoresizingMaskIntoConstraints = false
 
         let topRow = NSStackView()
@@ -322,6 +341,7 @@ private final class AnnotationRowView: NSView, NSTextFieldDelegate {
         deleteButton.isBordered = false
         deleteButton.bezelStyle = .inline
         deleteButton.contentTintColor = .secondaryLabelColor
+        deleteButton.toolTip = "删除这条批注"
         deleteButton.target = self
         deleteButton.action = #selector(handleDelete)
 
@@ -330,7 +350,7 @@ private final class AnnotationRowView: NSView, NSTextFieldDelegate {
         topRow.addArrangedSubview(makeRowSpacer())
         topRow.addArrangedSubview(deleteButton)
 
-        commentField.placeholderString = "输入修改意见（如：主按钮圆角改为 8px）"
+        commentField.placeholderString = "写下修改意见，如：圆角改为 8px"
         commentField.font = .systemFont(ofSize: 12)
         commentField.bezelStyle = .roundedBezel
         commentField.delegate = self
@@ -341,20 +361,21 @@ private final class AnnotationRowView: NSView, NSTextFieldDelegate {
         metaRow.alignment = .centerY
         metaRow.spacing = 5
 
-        coordsLabel.font = .monospacedDigitSystemFont(ofSize: 10, weight: .regular)
+        coordsLabel.font = .monospacedDigitSystemFont(ofSize: 11, weight: .regular)
         coordsLabel.textColor = .secondaryLabelColor
 
         colorSwatch.wantsLayer = true
         colorSwatch.layer?.cornerRadius = 3
         colorSwatch.layer?.borderWidth = 0.5
-        colorSwatch.layer?.borderColor = NSColor.separatorColor.cgColor
         colorSwatch.translatesAutoresizingMaskIntoConstraints = false
         NSLayoutConstraint.activate([
             colorSwatch.widthAnchor.constraint(equalToConstant: 10),
             colorSwatch.heightAnchor.constraint(equalToConstant: 10)
         ])
 
-        hexLabel.font = .monospacedSystemFont(ofSize: 10, weight: .medium)
+        hexLabel.font = .monospacedSystemFont(ofSize: 11, weight: .medium)
+        hexLabel.isSelectable = true
+        hexLabel.toolTip = "采样点的 sRGB 色值，可选中复制"
         hexLabel.textColor = .secondaryLabelColor
 
         metaRow.addArrangedSubview(coordsLabel)
@@ -362,10 +383,10 @@ private final class AnnotationRowView: NSView, NSTextFieldDelegate {
         metaRow.addArrangedSubview(colorSwatch)
         metaRow.addArrangedSubview(hexLabel)
 
-        ocrLabel.font = .systemFont(ofSize: 10.5)
-        ocrLabel.textColor = .tertiaryLabelColor
+        ocrLabel.font = .systemFont(ofSize: 11)
+        ocrLabel.textColor = .secondaryLabelColor
+        ocrLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         ocrLabel.lineBreakMode = .byTruncatingTail
-        ocrLabel.maximumNumberOfLines = 1
 
         let stack = NSStackView(views: [topRow, commentField, metaRow, ocrLabel])
         stack.orientation = .vertical
@@ -442,30 +463,37 @@ private final class AnnotationRowView: NSView, NSTextFieldDelegate {
             )
         }
 
-        if let color = item.srgbColor {
-            let c = color.normalizedComponents
-            colorSwatch.isHidden = false
-            hexLabel.isHidden = false
-            colorSwatch.layer?.backgroundColor = NSColor(srgbRed: c.r, green: c.g, blue: c.b, alpha: 1.0).cgColor
-            hexLabel.stringValue = color.hex
-        } else {
-            colorSwatch.isHidden = true
-            hexLabel.isHidden = true
-        }
+        colorSwatch.isHidden = item.srgbColor == nil
+        hexLabel.isHidden = item.srgbColor == nil
+        hexLabel.stringValue = item.srgbColor?.hex ?? ""
 
         if let ocr = item.ocrText?.trimmingCharacters(in: .whitespacesAndNewlines), !ocr.isEmpty {
             ocrLabel.isHidden = false
-            ocrLabel.stringValue = "OCR: \"\(ocr)\""
+            ocrLabel.stringValue = "附近文字「\(ocr)」"
+            ocrLabel.toolTip = ocr
         } else {
             ocrLabel.isHidden = true
         }
 
-        if isSelected {
-            layer?.backgroundColor = NSColor.labelColor.withAlphaComponent(0.075).cgColor
-            layer?.borderColor = NSColor.controlAccentColor.withAlphaComponent(0.55).cgColor
-        } else {
-            layer?.backgroundColor = NSColor.labelColor.withAlphaComponent(0.035).cgColor
-            layer?.borderColor = NSColor.separatorColor.withAlphaComponent(0.35).cgColor
+        if self.isSelected != isSelected || swatchColor != item.srgbColor {
+            self.isSelected = isSelected
+            swatchColor = item.srgbColor
+            needsDisplay = true
+        }
+    }
+
+    // Layer colours are resolved here so they follow light / dark mode changes while the panel is open.
+    override var wantsUpdateLayer: Bool { true }
+
+    override func updateLayer() {
+        let surface = SurfaceColors(for: effectiveAppearance)
+        let accent = NSColor.controlAccentColor
+        layer?.borderWidth = isSelected ? 1.5 : 0.5
+        layer?.borderColor = isSelected ? accent.cgColor : surface.border
+        layer?.backgroundColor = isSelected ? accent.withAlphaComponent(0.12).cgColor : surface.fill
+        colorSwatch.layer?.borderColor = surface.border
+        if let rgb = swatchColor?.normalizedComponents {
+            colorSwatch.layer?.backgroundColor = CGColor(srgbRed: rgb.r, green: rgb.g, blue: rgb.b, alpha: 1)
         }
     }
 
@@ -475,8 +503,9 @@ private final class AnnotationRowView: NSView, NSTextFieldDelegate {
 
     override func mouseDown(with event: NSEvent) {
         onSelect?(annotationID)
-        super.mouseDown(with: event)
     }
+
+    override var mouseDownCanMoveWindow: Bool { false }
 
     func controlTextDidBeginEditing(_ obj: Notification) {
         onSelect?(annotationID)
@@ -486,6 +515,12 @@ private final class AnnotationRowView: NSView, NSTextFieldDelegate {
         onCommentChange?(annotationID, commentField.stringValue)
     }
 
+    func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
+        guard TypingExit.matches(commandSelector) else { return false }
+        onFinishTyping?()
+        return true
+    }
+
     @objc private func handleDelete() {
         onDelete?(annotationID)
     }
@@ -493,19 +528,14 @@ private final class AnnotationRowView: NSView, NSTextFieldDelegate {
 
 @MainActor
 private final class NumberBadgeView: NSView {
-    private var number = 1
+    private static let font = NSFont.systemFont(ofSize: 11, weight: .bold)
+    private static let compactFont = NSFont.systemFont(ofSize: 9.5, weight: .bold)
+
+    private var number = 0
     private var color: NSColor = .systemRed
 
-    private func makeRowSpacer() -> NSView {
-        let spacer = NSView()
-        spacer.translatesAutoresizingMaskIntoConstraints = false
-        spacer.setContentHuggingPriority(.init(1), for: .horizontal)
-        spacer.setContentCompressionResistancePriority(.init(1), for: .horizontal)
-        spacer.heightAnchor.constraint(equalToConstant: 1).isActive = true
-        return spacer
-    }
-
     func configure(number: Int, color: NSColor) {
+        guard number != self.number || color != self.color else { return }
         self.number = number
         self.color = color
         needsDisplay = true
@@ -517,7 +547,7 @@ private final class NumberBadgeView: NSView {
 
         let text = "\(number)"
         let attrs: [NSAttributedString.Key: Any] = [
-            .font: NSFont.systemFont(ofSize: number >= 10 ? 9.5 : 11, weight: .bold),
+            .font: number >= 10 ? Self.compactFont : Self.font,
             .foregroundColor: NSColor.white
         ]
         let str = NSAttributedString(string: text, attributes: attrs)

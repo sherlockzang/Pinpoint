@@ -11,6 +11,9 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     private let menu = NSMenu()
     private let configStore: PinpointConfigStore
 
+    /// False when another app already owns the global shortcut.
+    var isShortcutRegistered = true
+
     private var recentEntriesByID: [UUID: CaptureHistoryEntry] = [:]
 
     var onStartCapture: (() -> Void)?
@@ -84,6 +87,17 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         }
         menu.addItem(captureItem)
 
+        if !isShortcutRegistered {
+            let conflictItem = NSMenuItem(
+                title: "快捷键 \(config.captureShortcut.displayString) 已被占用（点击更换）",
+                action: #selector(handleOpenSettings),
+                keyEquivalent: ""
+            )
+            conflictItem.target = self
+            conflictItem.image = NSImage(systemSymbolName: "keyboard.badge.ellipsis", accessibilityDescription: nil)
+            menu.addItem(conflictItem)
+        }
+
         if !hasPermission {
             let permItem = NSMenuItem(
                 title: "需要「屏幕录制」权限（点击前往设置）",
@@ -142,7 +156,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
                 copyImgItem.isEnabled = FileManager.default.fileExists(atPath: entry.imagePath)
                 sub.addItem(copyImgItem)
 
-                let canReopen = storage.loadDocumentState(id: entry.id) != nil
+                let canReopen = FileManager.default.fileExists(atPath: storage.sessionDocumentURL(for: entry.id).path)
                     && (entry.rawImagePath.map { FileManager.default.fileExists(atPath: $0) } ?? false)
                 if canReopen {
                     let reopenItem = NSMenuItem(

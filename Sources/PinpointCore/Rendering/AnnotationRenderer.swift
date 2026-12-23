@@ -134,7 +134,8 @@ public enum AnnotationRenderer {
         // Step C: Draw arrow shafts & filled arrowheads underneath badges.
         for item in annotations where item.kind == .arrow {
             let tip = toPixelCGPoint(item.point)
-            let tail = toPixelCGPoint(item.tailPoint ?? item.point)
+            // Start at the badge, which may have been pushed in from the image edge.
+            let tail = clampBadgeCenter(toPixelCGPoint(item.tailPoint ?? item.point))
             drawArrow(
                 in: ctx,
                 from: tail,
@@ -387,7 +388,8 @@ public enum AnnotationRenderer {
 
         let text = "\(number)"
         let fontSize: CGFloat = number >= 10 ? 11.5 * scale : 13.0 * scale
-        let font = CTFontCreateWithName("SFProText-Bold" as CFString, fontSize, nil)
+        let font = CTFontCreateUIFontForLanguage(.emphasizedSystem, fontSize, nil)
+            ?? CTFontCreateWithName("Helvetica-Bold" as CFString, fontSize, nil)
         let attrs: [CFString: Any] = [
             kCTFontAttributeName: font,
             kCTForegroundColorAttributeName: whiteColor

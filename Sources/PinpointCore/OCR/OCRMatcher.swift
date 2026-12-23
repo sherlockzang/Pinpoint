@@ -2,11 +2,14 @@ import CoreGraphics
 import Foundation
 
 public enum OCRMatcher {
+    public static let pointMatchDistance: CGFloat = 64
+    public static let boxFallbackDistance: CGFloat = 24
+
     /// Finds the best matching OCR text near a logical top-left point (for `.pin` and `.arrow` annotations).
     public static func nearestText(
         at point: CGPoint,
         in blocks: [OCRTextBlock],
-        maxDistance: CGFloat = 64.0
+        maxDistance: CGFloat = pointMatchDistance
     ) -> String? {
         guard !blocks.isEmpty else { return nil }
 
@@ -45,7 +48,7 @@ public enum OCRMatcher {
     public static func textInBox(
         _ rect: CGRect,
         in blocks: [OCRTextBlock],
-        fallbackDistance: CGFloat = 24.0
+        fallbackDistance: CGFloat = boxFallbackDistance
     ) -> String? {
         guard !blocks.isEmpty else { return nil }
         let target = rect.standardized
@@ -89,6 +92,38 @@ public enum OCRMatcher {
             return nearestText(at: annotation.point, in: blocks)
         case .box:
             return textInBox(annotation.rect, in: blocks)
+        }
+    }
+
+    /// Re-derives the text next to every annotation, leaving out anything covered by a redaction.
+    /// Without this, a box drawn around a mosaic would still carry the hidden text into the Markdown.
+    /// - Parameter blocks: recognised text, or `nil` when recognition is off or has not finished.
+    public static func refreshText(
+        in annotations: [AnnotationItem],
+        blocks: [OCRTextBlock]?,
+        redactions: [RedactionRegion]
+    ) -> [AnnotationItem] {
+        if let blocks, !blocks.isEmpty {
+            let visible = blocks.filter { block in
+                !redactions.contains { $0.rect.intersects(block.boundingBox) }
+            }
+            return annotations.map { item in
+                var updated = item
+                updated.ocrText = matchText(for: item, in: visible)
+                return updated
+            }
+        }
+
+        // The stored text may have come from anywhere within matching distance, so drop it when in doubt.
+        return annotations.map { item in
+            guard item.ocrText != nil else { return item }
+            let reach = item.kind == .box
+                ? item.rect.insetBy(dx: -boxFallbackDistance, dy: -boxFallbackDistance)
+                : CGRect(origin: item.point, size: .zero).insetBy(dx: -pointMatchDistance, dy: -pointMatchDistance)
+            guard redactions.contains(where: { $0.rect.intersects(reach) }) else { return item }
+            var updated = item
+            updated.ocrText = nil
+            return updated
         }
     }
 

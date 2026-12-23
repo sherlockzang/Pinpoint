@@ -7,12 +7,20 @@ final class AnnotationPanel: NSPanel {
     var onToolShortcut: ((EditorTool) -> Void)?
     var onUndoShortcut: (() -> Void)?
     var onRedoShortcut: (() -> Void)?
+    var onZoomShortcut: ((ZoomCommand) -> Void)?
+
+    enum ZoomCommand {
+        case zoomIn
+        case zoomOut
+        case fit
+    }
 
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { true }
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        // Caps Lock and the numeric keypad must not disable shortcuts.
+        let flags = event.modifierFlags.intersection([.command, .shift, .option, .control])
         let chars = event.charactersIgnoringModifiers ?? ""
 
         // ⌘ + Enter (or numpad Enter): primary "Copy for AI" action anywhere in the panel.
@@ -21,9 +29,21 @@ final class AnnotationPanel: NSPanel {
             return true
         }
 
-        // Only handle tool / undo shortcuts directly when not actively typing inside a text field.
-        let isEditingText = (firstResponder is NSTextView)
-        if !isEditingText {
+        if flags.subtracting(.shift) == .command {
+            switch chars {
+            case "=", "+": onZoomShortcut?(.zoomIn); return true
+            case "-", "_": onZoomShortcut?(.zoomOut); return true
+            case "0": onZoomShortcut?(.fit); return true
+            default: break
+            }
+        }
+
+        // While typing, digits are text, and ⌘Z belongs to the text field until it has nothing left to undo.
+        // A new annotation focuses its empty comment field, so ⌘Z right after it still removes the annotation.
+        let editedText = firstResponder as? NSTextView
+        let isRedo = flags.contains(.shift)
+        let textOwnsUndo = isRedo ? editedText?.undoManager?.canRedo == true : editedText?.undoManager?.canUndo == true
+        if editedText == nil || (chars.lowercased() == "z" && !textOwnsUndo) {
             if flags == .command && chars.lowercased() == "z" {
                 onUndoShortcut?()
                 return true
@@ -32,7 +52,7 @@ final class AnnotationPanel: NSPanel {
                 onRedoShortcut?()
                 return true
             }
-            if flags.isEmpty {
+            if editedText == nil && flags.isEmpty {
                 switch chars {
                 case "1": onToolShortcut?(.pin); return true
                 case "2": onToolShortcut?(.box); return true
@@ -56,9 +76,20 @@ final class AnnotationEditorController: NSWindowController, NSWindowDelegate, NS
 
     private var annotationDocument: AnnotationDocument
     private var undoStack = UndoRedoStack<AnnotationSnapshot>(capacity: 60)
-    private var ocrBlocks: [OCRTextBlock] = []
+    /// `nil` until text recognition has finished.
+    private var ocrBlocks: [OCRTextBlock]?
     private var selectedID: UUID?
-    private var lastSavedFileURL: URL?
+    private var lastNudge: (id: UUID, time: TimeInterval)?
+
+    // Export state
+    private let exporter: CaptureExporter
+    private var savedFileURL: URL?
+    /// The document as last written to disk (or as reopened), used to skip repeated exports.
+    private var savedDocument: AnnotationDocument
+    private var hasExported = false
+    private var isExporting = false
+    private var rawPNG: Data?
+    private var rawPNGTask: Task<Data?, Never>?
 
     // Toolbar items
     private static let toolbarID = NSToolbar.Identifier("PinpointEditorToolbar")
@@ -94,7 +125,14 @@ final class AnnotationEditorController: NSWindowController, NSWindowDelegate, NS
         self.annotationDocument = document
         self.configStore = configStore
         self.storage = storage
-        self.config = configStore.load()
+        let config = configStore.load()
+        self.config = config
+        self.savedDocument = document
+        self.exporter = CaptureExporter(
+            storage: storage,
+            maxHistoryCount: config.maxRecentHistoryCount,
+            cleanupPolicy: config.autoCleanupPolicy
+        )
         self.canvasView = AnnotationCanvasView(
             baseImage: baseImage,
             geometry: document.geometry,
@@ -124,6 +162,9 @@ final class AnnotationEditorController: NSWindowController, NSWindowDelegate, NS
         panel.toolbarStyle = .unified
         panel.isMovableByWindowBackground = true
         panel.level = .floating
+        // NSPanel hides when its app loses focus by default. This app has no Dock icon to bring it back with,
+        // so switching away to check something would look like losing the annotations.
+        panel.hidesOnDeactivate = false
         panel.contentMinSize = NSSize(width: 780, height: 440)
         panel.isReleasedWhenClosed = false
 
@@ -142,6 +183,13 @@ final class AnnotationEditorController: NSWindowController, NSWindowDelegate, NS
         panel.onRedoShortcut = { [weak self] in
             self?.handleRedo()
         }
+        panel.onZoomShortcut = { [weak self] command in
+            switch command {
+            case .zoomIn: self?.canvasView.zoomIn()
+            case .zoomOut: self?.canvasView.zoomOut()
+            case .fit: self?.canvasView.zoomToFit()
+            }
+        }
 
         configureToolbar(on: panel)
         buildUI()
@@ -150,6 +198,8 @@ final class AnnotationEditorController: NSWindowController, NSWindowDelegate, NS
         panel.center()
         wireCallbacks()
         syncAllUI()
+        panel.initialFirstResponder = canvasView
+        prepareRawPNG()
     }
 
     @available(*, unavailable)
@@ -202,7 +252,7 @@ final class AnnotationEditorController: NSWindowController, NSWindowDelegate, NS
             deleteToolbarItem,
             symbol: "trash",
             label: "删除",
-            toolTip: "删除选中标注 (⌫)",
+            toolTip: "删除选中的标注或打码 (⌫)",
             action: #selector(handleDeleteSelected)
         )
         configureActionToolbarItem(
@@ -403,13 +453,12 @@ final class AnnotationEditorController: NSWindowController, NSWindowDelegate, NS
     }
 
     private func wireCallbacks() {
-        canvasView.onCreateAnnotation = { [weak self] rawItem in
+        canvasView.onCreateAnnotation = { [weak self] item in
             guard let self else { return }
             self.recordUndoSnapshot()
-            var item = rawItem
-            self.enrichMetadata(for: &item)
             self.annotationDocument.annotations.append(item)
             self.selectedID = item.id
+            self.refreshMetadata()
             self.syncAllUI(focusID: item.id)
         }
 
@@ -417,27 +466,31 @@ final class AnnotationEditorController: NSWindowController, NSWindowDelegate, NS
             guard let self else { return }
             self.recordUndoSnapshot()
             self.annotationDocument.redactions.append(region)
+            self.refreshMetadata()
             self.syncAllUI()
-            self.showTemporaryStatus("已添加马赛克遮挡区域")
+            self.showTemporaryStatus("已打码，导出图和指令里都不会出现这里的内容")
         }
 
         canvasView.onSelectAnnotation = { [weak self] id in
-            guard let self else { return }
+            guard let self, self.selectedID != id else { return }
             self.selectedID = id
             self.syncAllUI()
         }
 
-        canvasView.onWillMoveAnnotation = { [weak self] in
+        canvasView.onSelectRedaction = { [weak self] _ in
+            self?.updateToolbarButtons()
+        }
+
+        canvasView.onWillChangeAnnotation = { [weak self] in
             self?.recordUndoSnapshot()
         }
 
-        canvasView.onDidMoveAnnotation = { [weak self] id, movedItem in
-            guard let self,
-                  let idx = self.annotationDocument.annotations.firstIndex(where: { $0.id == id }) else { return }
-            var updated = movedItem
-            self.enrichMetadata(for: &updated)
-            self.annotationDocument.annotations[idx] = updated
-            self.syncAllUI()
+        canvasView.onDidChangeAnnotation = { [weak self] item in
+            self?.commitGeometryChange(of: item)
+        }
+
+        canvasView.onNudgeSelected = { [weak self] delta in
+            self?.nudgeSelected(by: delta)
         }
 
         canvasView.onRequestDeleteSelected = { [weak self] in
@@ -448,10 +501,13 @@ final class AnnotationEditorController: NSWindowController, NSWindowDelegate, NS
             self?.handleCancel()
         }
 
+        canvasView.onZoomChanged = { [weak self] zoom in
+            self?.showTemporaryStatus(zoom > 1 ? "\(Int((zoom * 100).rounded()))%  ·  ⌘0 适合窗口" : "适合窗口")
+        }
+
         sidebarView.onSelectItem = { [weak self] id in
-            guard let self else { return }
+            guard let self, self.selectedID != id else { return }
             self.selectedID = id
-            self.canvasView.selectedAnnotationID = id
             self.syncAllUI()
         }
 
@@ -469,8 +525,13 @@ final class AnnotationEditorController: NSWindowController, NSWindowDelegate, NS
             self?.annotationDocument.globalNote = text
         }
 
+        sidebarView.onFinishTyping = { [weak self] in
+            guard let self else { return }
+            self.window?.makeFirstResponder(self.canvasView)
+        }
+
         thumbnailChip.onPrepareFileURL = { [weak self] in
-            self?.exportAndPersist(updateHistory: true)
+            self?.exportForDragging()
         }
     }
 
@@ -479,56 +540,82 @@ final class AnnotationEditorController: NSWindowController, NSWindowDelegate, NS
     func beginOCRIfEnabled() {
         guard config.enableAutoOCR else { return }
         ocrSpinner.startAnimation(nil)
-        ocrStatusLabel.stringValue = "OCR 识别中…"
+        ocrStatusLabel.stringValue = "正在识别文字…"
 
         let image = baseImage
         let logicalSize = annotationDocument.geometry.logicalSize
 
         Task { [weak self] in
             let blocks = await OCREngine.recognizeTextBlocks(in: image, logicalSize: logicalSize)
-            await MainActor.run {
-                guard let self else { return }
-                self.ocrBlocks = blocks
-                self.ocrSpinner.stopAnimation(nil)
-                self.ocrStatusLabel.stringValue = blocks.isEmpty ? "" : "已识别 \(blocks.count) 处文字"
+            guard let self else { return }
+            self.ocrBlocks = blocks
+            self.ocrSpinner.stopAnimation(nil)
+            self.ocrStatusLabel.stringValue = blocks.isEmpty ? "" : "已识别 \(blocks.count) 处文字"
 
-                // Backfill OCR text for annotations created before OCR finished.
-                var changed = false
-                for idx in self.annotationDocument.annotations.indices {
-                    if self.annotationDocument.annotations[idx].ocrText == nil {
-                        if let matched = OCRMatcher.matchText(for: self.annotationDocument.annotations[idx], in: blocks) {
-                            self.annotationDocument.annotations[idx].ocrText = matched
-                            changed = true
-                        }
-                    }
-                }
-                if changed {
-                    self.syncAllUI()
-                }
+            // Fill in annotations created before recognition finished.
+            let before = self.annotationDocument.annotations
+            self.refreshMetadata()
+            if self.annotationDocument.annotations != before {
+                self.syncAllUI()
             }
         }
     }
 
-    private func enrichMetadata(for item: inout AnnotationItem) {
-        item.srgbColor = ColorSampler.sampleSRGB(
-            from: baseImage,
-            atLogicalPoint: item.samplePoint,
-            geometry: annotationDocument.geometry
+    /// Colour and nearby text follow both the annotations and the redactions, so nothing
+    /// that is hidden in the image can still be read from the copied instructions.
+    private func refreshMetadata() {
+        canvasView.redactions = annotationDocument.redactions
+        var items = OCRMatcher.refreshText(
+            in: annotationDocument.annotations,
+            blocks: ocrBlocks,
+            redactions: annotationDocument.redactions
         )
-        if !ocrBlocks.isEmpty {
-            item.ocrText = OCRMatcher.matchText(for: item, in: ocrBlocks)
+        for index in items.indices {
+            items[index].srgbColor = ColorSampler.sampleSRGB(
+                from: canvasView.visibleImage,
+                atLogicalPoint: items[index].samplePoint,
+                geometry: annotationDocument.geometry
+            )
         }
+        annotationDocument.annotations = items
     }
 
     // MARK: - State & Undo/Redo
 
+    private var currentSnapshot: AnnotationSnapshot {
+        AnnotationSnapshot(annotations: annotationDocument.annotations, redactions: annotationDocument.redactions)
+    }
+
     private func recordUndoSnapshot() {
-        let snapshot = AnnotationSnapshot(
-            annotations: annotationDocument.annotations,
-            redactions: annotationDocument.redactions
-        )
-        undoStack.recordBeforeMutation(snapshot)
+        undoStack.recordBeforeMutation(currentSnapshot)
+        lastNudge = nil
         updateToolbarButtons()
+    }
+
+    private func commitGeometryChange(of item: AnnotationItem) {
+        guard let idx = annotationDocument.annotations.firstIndex(where: { $0.id == item.id }) else { return }
+        var updated = item
+        updated.comment = annotationDocument.annotations[idx].comment
+        // Text recognised at the old position no longer applies.
+        updated.ocrText = nil
+        annotationDocument.annotations[idx] = updated
+        refreshMetadata()
+        syncAllUI()
+    }
+
+    private func nudgeSelected(by delta: CGVector) {
+        guard let id = selectedID,
+              let item = annotationDocument.annotations.first(where: { $0.id == id }) else { return }
+        let moved = item.moved(by: delta, within: annotationDocument.geometry.logicalSize)
+        guard moved != item else { return }
+
+        // A run of key presses counts as one undo step.
+        let now = ProcessInfo.processInfo.systemUptime
+        if lastNudge?.id != id || now - (lastNudge?.time ?? 0) > 1 {
+            recordUndoSnapshot()
+        }
+        commitGeometryChange(of: moved)
+        lastNudge = (id, now)
     }
 
     private func syncAllUI(focusID: UUID? = nil) {
@@ -556,7 +643,7 @@ final class AnnotationEditorController: NSWindowController, NSWindowDelegate, NS
     private func updateToolbarButtons() {
         undoToolbarItem.isEnabled = undoStack.canUndo
         redoToolbarItem.isEnabled = undoStack.canRedo
-        deleteToolbarItem.isEnabled = (selectedID != nil)
+        deleteToolbarItem.isEnabled = selectedID != nil || canvasView.selectedRedactionID != nil
         clearToolbarItem.isEnabled = !annotationDocument.annotations.isEmpty || !annotationDocument.redactions.isEmpty
     }
 
@@ -568,6 +655,7 @@ final class AnnotationEditorController: NSWindowController, NSWindowDelegate, NS
             selectedID = annotationDocument.annotations.last?.id
         }
         syncAllUI()
+        window?.makeFirstResponder(canvasView)
     }
 
     private func selectTool(_ tool: EditorTool) {
@@ -583,30 +671,40 @@ final class AnnotationEditorController: NSWindowController, NSWindowDelegate, NS
     }
 
     @objc private func handleUndo() {
-        let current = AnnotationSnapshot(annotations: annotationDocument.annotations, redactions: annotationDocument.redactions)
-        guard let prev = undoStack.undo(currentState: current) else { return }
-        annotationDocument.annotations = prev.annotations
-        annotationDocument.redactions = prev.redactions
-        if let sid = selectedID, !annotationDocument.annotations.contains(where: { $0.id == sid }) {
-            selectedID = annotationDocument.annotations.last?.id
-        }
-        syncAllUI()
+        guard let previous = undoStack.undo(currentState: currentSnapshot) else { return }
+        restore(previous)
     }
 
     @objc private func handleRedo() {
-        let current = AnnotationSnapshot(annotations: annotationDocument.annotations, redactions: annotationDocument.redactions)
-        guard let next = undoStack.redo(currentState: current) else { return }
-        annotationDocument.annotations = next.annotations
-        annotationDocument.redactions = next.redactions
-        if let sid = selectedID, !annotationDocument.annotations.contains(where: { $0.id == sid }) {
-            selectedID = annotationDocument.annotations.last?.id
+        guard let next = undoStack.redo(currentState: currentSnapshot) else { return }
+        restore(next)
+    }
+
+    private func restore(_ snapshot: AnnotationSnapshot) {
+        let merged = snapshot.keepingComments(from: annotationDocument.annotations)
+        annotationDocument.annotations = merged.annotations
+        annotationDocument.redactions = merged.redactions
+        lastNudge = nil
+        if let sid = selectedID, !merged.annotations.contains(where: { $0.id == sid }) {
+            selectedID = merged.annotations.last?.id
         }
+        refreshMetadata()
         syncAllUI()
+        // The field being edited may have just been removed; keep the keyboard on the canvas.
+        if !(window?.firstResponder is NSTextView) {
+            window?.makeFirstResponder(canvasView)
+        }
     }
 
     @objc private func handleDeleteSelected() {
-        guard let id = selectedID else { return }
-        deleteAnnotation(id: id)
+        if let redactionID = canvasView.selectedRedactionID {
+            recordUndoSnapshot()
+            annotationDocument.redactions.removeAll { $0.id == redactionID }
+            refreshMetadata()
+            syncAllUI()
+        } else if let id = selectedID {
+            deleteAnnotation(id: id)
+        }
     }
 
     @objc private func handleClearAll() {
@@ -616,67 +714,124 @@ final class AnnotationEditorController: NSWindowController, NSWindowDelegate, NS
         annotationDocument.redactions.removeAll()
         selectedID = nil
         syncAllUI()
+        showTemporaryStatus("已清空，⌘Z 可恢复")
     }
 
     @objc private func handleCopyImageOnly() {
         sidebarView.commitActiveEdits()
-        guard let rendered = AnnotationRenderer.render(baseImage: baseImage, document: annotationDocument),
-              let pngData = AnnotationRenderer.encodePNG(rendered) else {
-            showTemporaryStatus("导出失败")
-            return
+        let image = baseImage
+        let document = annotationDocument
+        showStatus("正在导出…")
+        Task { [weak self] in
+            let png = await Task.detached(priority: .userInitiated) {
+                AnnotationRenderer.render(baseImage: image, document: document).flatMap(AnnotationRenderer.encodePNG)
+            }.value
+            guard let self else { return }
+            guard let png else {
+                self.showTemporaryStatus("导出失败")
+                return
+            }
+            let pb = NSPasteboard.general
+            pb.clearContents()
+            pb.setData(png, forType: .png)
+            self.showTemporaryStatus("已复制标注图")
         }
-        let pb = NSPasteboard.general
-        pb.clearContents()
-        pb.setData(pngData, forType: .png)
-        thumbnailChip.updateThumbnail(rendered)
-        showTemporaryStatus("已复制标注图 PNG")
     }
 
     @objc private func handleCopyTextOnly() {
-        sidebarView.commitActiveEdits()
-        if let savedURL = exportAndPersist(updateHistory: true) {
-            annotationDocument.imagePath = savedURL.path
-        }
-        let markdown = MarkdownPromptGenerator.generate(for: annotationDocument)
-        let pb = NSPasteboard.general
-        pb.clearContents()
-        pb.setString(markdown, forType: .string)
-        showTemporaryStatus("已复制 Markdown 文本")
+        copyInstructions(closeWhenDone: false)
     }
 
     @objc private func handleCopyForAI() {
+        copyInstructions(closeWhenDone: config.closeAfterCopyForAI)
+    }
+
+    /// Puts the Markdown on the clipboard and closes the panel right away; the PNG it points to is written
+    /// in the background (about 0.1 s for a full Retina screen) and the process exits once that is done.
+    private func copyInstructions(closeWhenDone: Bool) {
+        guard !isExporting else { return }
         sidebarView.commitActiveEdits()
-        guard let savedURL = exportAndPersist(updateHistory: true) else {
-            showTemporaryStatus("保存标注图失败")
-            return
-        }
-        annotationDocument.imagePath = savedURL.path
-        let markdown = MarkdownPromptGenerator.generate(for: annotationDocument)
+        let url = reserveFileURL()
+        annotationDocument.imagePath = url.path
 
         let pb = NSPasteboard.general
         pb.clearContents()
-        pb.setString(markdown, forType: .string)
+        pb.setString(MarkdownPromptGenerator.generate(for: annotationDocument), forType: .string)
+        let clipboardVersion = pb.changeCount
 
-        DistributedNotificationCenter.default().postNotificationName(
-            PinpointIPC.historyUpdatedNotification,
-            object: nil,
-            userInfo: nil,
-            deliverImmediately: true
-        )
-
-        if config.closeAfterCopyForAI {
-            closeAndFinish()
-        } else {
-            showTemporaryStatus("已复制给 AI 并保存")
+        if closeWhenDone { window?.orderOut(nil) }
+        export(to: url) { [weak self] succeeded in
+            guard let self else { return }
+            if succeeded {
+                if closeWhenDone {
+                    self.onFinish?()
+                } else {
+                    self.showTemporaryStatus("已复制修改指令，截图已保存")
+                }
+                return
+            }
+            // Never leave instructions on the clipboard that point to a file which does not exist.
+            if pb.changeCount == clipboardVersion { pb.clearContents() }
+            self.window?.makeKeyAndOrderFront(nil)
+            self.presentSaveFailure()
         }
     }
 
     @objc private func handleCancel() {
-        closeAndFinish()
+        closeAfterConfirmation()
     }
 
-    func windowWillClose(_ notification: Notification) {
-        onFinish?()
+    // MARK: - Closing
+
+    /// True when closing now would throw away annotations that were never exported.
+    var hasUnsavedWork: Bool {
+        let isEmpty = annotationDocument.annotations.isEmpty
+            && annotationDocument.redactions.isEmpty
+            && annotationDocument.globalNote.isEmpty
+        guard !isEmpty else { return false }
+        // Colour and recognised text are derived, so refreshing them on reopen is not an edit.
+        func userContent(_ items: [AnnotationItem]) -> [AnnotationItem] {
+            items.map { item in
+                var plain = item
+                plain.srgbColor = nil
+                plain.ocrText = nil
+                return plain
+            }
+        }
+        return userContent(annotationDocument.annotations) != userContent(savedDocument.annotations)
+            || annotationDocument.redactions != savedDocument.redactions
+            || annotationDocument.globalNote != savedDocument.globalNote
+    }
+
+    private var matchesSavedDocument: Bool {
+        annotationDocument.annotations == savedDocument.annotations
+            && annotationDocument.redactions == savedDocument.redactions
+            && annotationDocument.globalNote == savedDocument.globalNote
+    }
+
+    /// Closes the panel, asking first if there is unsaved work.
+    func closeAfterConfirmation() {
+        guard let window, !isExporting, window.attachedSheet == nil else { return }
+        guard hasUnsavedWork else {
+            closeAndFinish()
+            return
+        }
+        let alert = NSAlert()
+        alert.messageText = "放弃这次批注？"
+        alert.informativeText = "这些批注还没有复制或导出，关闭后无法找回。"
+        alert.addButton(withTitle: "继续编辑")
+        let discard = alert.addButton(withTitle: "放弃")
+        discard.hasDestructiveAction = true
+        alert.beginSheetModal(for: window) { [weak self] response in
+            if response == .alertSecondButtonReturn {
+                self?.closeAndFinish()
+            }
+        }
+    }
+
+    func windowShouldClose(_ sender: NSWindow) -> Bool {
+        closeAfterConfirmation()
+        return false
     }
 
     private func closeAndFinish() {
@@ -686,65 +841,88 @@ final class AnnotationEditorController: NSWindowController, NSWindowDelegate, NS
 
     // MARK: - Persistence & Export
 
-    private func exportAndPersist(updateHistory: Bool) -> URL? {
-        do {
-            try storage.ensureDirectoriesExist()
-        } catch {
+    /// Encoding the untouched screenshot takes as long as the annotated one, so start as soon as the panel opens.
+    private func prepareRawPNG() {
+        guard annotationDocument.rawImagePath == nil else { return }
+        let image = baseImage
+        let task = Task.detached(priority: .utility) { AnnotationRenderer.encodePNG(image) }
+        rawPNGTask = task
+        Task { [weak self] in
+            let data = await task.value
+            self?.rawPNG = data
+        }
+    }
+
+    private func reserveFileURL() -> URL {
+        if let savedFileURL { return savedFileURL }
+        let url = storage.nextCaptureFileURL(at: annotationDocument.createdAt)
+        savedFileURL = url
+        return url
+    }
+
+    private func export(to url: URL, completion: @escaping (Bool) -> Void) {
+        if hasExported && matchesSavedDocument {
+            completion(true)
+            return
+        }
+        isExporting = true
+        let image = baseImage
+        let document = annotationDocument
+        let exporter = exporter
+        let rawTask = rawPNGTask
+        Task { [weak self] in
+            let result = await Task.detached(priority: .userInitiated) { () -> CaptureExporter.Result? in
+                let raw = document.rawImagePath == nil ? await rawTask?.value : nil
+                return try? exporter.export(baseImage: image, document: document, to: url, rawPNG: raw)
+            }.value
+            guard let self else { return }
+            self.isExporting = false
+            if let result { self.adopt(result) }
+            completion(result != nil)
+        }
+    }
+
+    /// Dragging needs the file to exist before the drag starts, so this one waits.
+    private func exportForDragging() -> URL? {
+        guard !isExporting else { return nil }
+        sidebarView.commitActiveEdits()
+        let url = reserveFileURL()
+        if hasExported && matchesSavedDocument { return url }
+        guard let result = try? exporter.export(baseImage: baseImage, document: annotationDocument, to: url, rawPNG: rawPNG) else {
+            presentSaveFailure()
             return nil
         }
+        adopt(result)
+        return url
+    }
 
-        let targetURL = lastSavedFileURL ?? storage.nextCaptureFileURL(at: annotationDocument.createdAt)
-        guard let rendered = AnnotationRenderer.render(baseImage: baseImage, document: annotationDocument),
-              let pngData = AnnotationRenderer.encodePNG(rendered) else {
-            return nil
-        }
+    /// Takes over the saved paths. Edits made while the export was running stay untouched.
+    private func adopt(_ result: CaptureExporter.Result) {
+        annotationDocument.imagePath = result.document.imagePath
+        annotationDocument.rawImagePath = result.document.rawImagePath
+        savedDocument = result.document
+        hasExported = true
+        rawPNG = nil
+        rawPNGTask = nil
+        thumbnailChip.updateThumbnail(result.renderedImage)
+    }
 
-        do {
-            try storage.savePNG(pngData, to: targetURL)
-        } catch {
-            return nil
-        }
+    private func presentSaveFailure() {
+        guard let window else { return }
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = "截图没有保存成功"
+        alert.informativeText = "请检查保存目录是否可写、磁盘空间是否足够：\n\(storage.capturesDirectory.path)"
+        alert.addButton(withTitle: "好")
+        alert.beginSheetModal(for: window)
+    }
 
-        lastSavedFileURL = targetURL
-        annotationDocument.imagePath = targetURL.path
-        thumbnailChip.updateThumbnail(rendered)
-
-        // Save raw unannotated screenshot once so "重新打开批注" works from history.
-        if annotationDocument.rawImagePath == nil, let rawPNG = AnnotationRenderer.encodePNG(baseImage) {
-            let rawURL = storage.rawCaptureFileURL(for: annotationDocument.id)
-            if (try? storage.savePNG(rawPNG, to: rawURL)) != nil {
-                annotationDocument.rawImagePath = rawURL.path
-            }
-        }
-
-        try? storage.saveDocumentState(annotationDocument)
-
-        if updateHistory {
-            let markdown = MarkdownPromptGenerator.generate(for: annotationDocument)
-            let entry = CaptureHistoryEntry(
-                id: annotationDocument.id,
-                createdAt: annotationDocument.createdAt,
-                imagePath: targetURL.path,
-                rawImagePath: annotationDocument.rawImagePath,
-                appName: annotationDocument.sourceContext?.appName ?? "屏幕区域",
-                windowTitle: annotationDocument.sourceContext?.windowTitle,
-                annotationCount: annotationDocument.annotations.count,
-                markdownPrompt: markdown,
-                logicalWidth: Int(annotationDocument.geometry.logicalSize.width.rounded()),
-                logicalHeight: Int(annotationDocument.geometry.logicalSize.height.rounded()),
-                scaleFactor: Double(annotationDocument.geometry.scaleFactor)
-            )
-            try? storage.appendHistory(entry, maxCount: config.maxRecentHistoryCount)
-            if config.autoCleanupPolicy != .never {
-                storage.cleanupOldCaptures(policy: config.autoCleanupPolicy)
-            }
-        }
-
-        return targetURL
+    private func showStatus(_ message: String) {
+        statusLabel.stringValue = message
     }
 
     private func showTemporaryStatus(_ message: String) {
-        statusLabel.stringValue = message
+        showStatus(message)
         DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { [weak self] in
             if self?.statusLabel.stringValue == message {
                 self?.statusLabel.stringValue = ""

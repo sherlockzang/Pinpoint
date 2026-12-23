@@ -11,9 +11,9 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     private let themePopup = NSPopUpButton()
     private let cleanupPopup = NSPopUpButton()
     private let cleanupFeedbackLabel = NSTextField(labelWithString: "")
-    private let autoOCRCheckbox = NSButton(checkboxWithTitle: "截图后后台自动执行离线 Vision OCR（提取控件文案）", target: nil, action: nil)
-    private let closeAfterCopyCheckbox = NSButton(checkboxWithTitle: "「复制给 AI」后自动关闭批注窗口", target: nil, action: nil)
-    private let loginItemCheckbox = NSButton(checkboxWithTitle: "登录 macOS 时自动启动 Pinpoint", target: nil, action: nil)
+    private let autoOCRCheckbox = NSButton(checkboxWithTitle: "自动识别截图里的文字，写进修改指令（离线）", target: nil, action: nil)
+    private let closeAfterCopyCheckbox = NSButton(checkboxWithTitle: "「复制给 AI」后关闭批注窗口", target: nil, action: nil)
+    private let loginItemCheckbox = NSButton(checkboxWithTitle: "登录时自动启动 Pinpoint", target: nil, action: nil)
     private let loginStatusLabel = NSTextField(labelWithString: "")
     private let permissionStatusLabel = NSTextField(labelWithString: "")
 
@@ -65,7 +65,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         hotKeyRow.alignment = .centerY
         hotKeyRow.spacing = 8
 
-        let hotKeyTitle = NSTextField(labelWithString: "全局截图快捷键：")
+        let hotKeyTitle = NSTextField(labelWithString: "截图快捷键")
         hotKeyTitle.font = .systemFont(ofSize: 12.5)
         hotKeyTitle.setContentHuggingPriority(.required, for: .horizontal)
 
@@ -83,9 +83,10 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         hotKeyRow.addArrangedSubview(makeFlexSpacer())
         hotKeyRow.addArrangedSubview(resetShortcutButton)
 
-        let hotKeyHint = NSTextField(wrappingLabelWithString: "使用 Carbon RegisterEventHotKey 注册，无需辅助功能权限。")
+        let hotKeyHint = NSTextField(wrappingLabelWithString: "点按上面的按钮，再按下新的组合键；按 Esc 取消。")
         hotKeyHint.font = .systemFont(ofSize: 11)
         hotKeyHint.textColor = .secondaryLabelColor
+        alignTitle(hotKeyTitle)
         hotKeyHint.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
         root.addArrangedSubview(makeCard(title: "快捷键", content: [hotKeyRow, hotKeyHint]))
@@ -96,7 +97,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         pathRow.alignment = .centerY
         pathRow.spacing = 8
 
-        let pathTitle = NSTextField(labelWithString: "保存目录：")
+        let pathTitle = NSTextField(labelWithString: "保存位置")
         pathTitle.font = .systemFont(ofSize: 12.5)
         pathTitle.setContentHuggingPriority(.required, for: .horizontal)
 
@@ -123,7 +124,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         themeRow.orientation = .horizontal
         themeRow.alignment = .centerY
         themeRow.spacing = 8
-        let themeTitle = NSTextField(labelWithString: "编号徽章配色：")
+        let themeTitle = NSTextField(labelWithString: "编号颜色")
         themeTitle.font = .systemFont(ofSize: 12.5)
         themeTitle.setContentHuggingPriority(.required, for: .horizontal)
         themePopup.removeAllItems()
@@ -146,7 +147,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         cleanupRow.orientation = .horizontal
         cleanupRow.alignment = .centerY
         cleanupRow.spacing = 8
-        let cleanupTitle = NSTextField(labelWithString: "自动清理旧截图：")
+        let cleanupTitle = NSTextField(labelWithString: "清理旧截图")
         cleanupTitle.font = .systemFont(ofSize: 12.5)
         cleanupTitle.setContentHuggingPriority(.required, for: .horizontal)
         cleanupPopup.removeAllItems()
@@ -170,6 +171,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         cleanupFeedbackLabel.textColor = .secondaryLabelColor
         cleanupFeedbackLabel.isHidden = true
 
+        for title in [pathTitle, themeTitle, cleanupTitle] { alignTitle(title) }
         root.addArrangedSubview(makeCard(title: "截图与批注", content: [pathRow, themeRow, cleanupRow, cleanupFeedbackLabel, autoOCRCheckbox, closeAfterCopyCheckbox]))
 
         // 3. System & Permissions Section
@@ -207,10 +209,24 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         ])
 
         window.contentView = rootContainer
-        rootContainer.layoutSubtreeIfNeeded()
-        let fittedHeight = ceil(root.fittingSize.height)
-        window.setContentSize(NSSize(width: 520, height: max(360, fittedHeight)))
+        fitWindowToContent()
         window.center()
+    }
+
+    /// Rows can appear or disappear, so the window follows its content height and keeps its top edge.
+    private func fitWindowToContent() {
+        guard let window, let container = window.contentView, let root = container.subviews.first else { return }
+        container.layoutSubtreeIfNeeded()
+        let height = ceil(root.fittingSize.height)
+        guard abs(height - container.frame.height) > 0.5 else { return }
+        let top = window.frame.maxY
+        window.setContentSize(NSSize(width: 520, height: height))
+        window.setFrameTopLeftPoint(NSPoint(x: window.frame.minX, y: top))
+    }
+
+    /// Gives every row title the same width so the controls line up in one column.
+    private func alignTitle(_ title: NSTextField) {
+        title.widthAnchor.constraint(equalToConstant: 78).isActive = true
     }
 
     private func makeFlexSpacer() -> NSView {
@@ -284,7 +300,9 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
 
     func refreshSystemStatuses() {
         loginItemCheckbox.state = LoginItemManager.isEnabled ? .on : .off
+        // The checkbox already says on or off; only speak up when the user has to do something.
         loginStatusLabel.stringValue = LoginItemManager.statusDescription
+        loginStatusLabel.isHidden = !LoginItemManager.needsAttention
 
         if ScreenCaptureService.hasScreenRecordingPermission() {
             permissionStatusLabel.stringValue = "屏幕录制权限：已授权"
@@ -293,6 +311,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
             permissionStatusLabel.stringValue = "屏幕录制权限：未授权"
             permissionStatusLabel.textColor = .systemOrange
         }
+        fitWindowToContent()
     }
 
     func windowWillClose(_ notification: Notification) {
@@ -372,19 +391,11 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     private func showCleanupFeedback(_ message: String) {
         cleanupFeedbackLabel.stringValue = message
         cleanupFeedbackLabel.isHidden = false
-        window?.contentView?.layoutSubtreeIfNeeded()
-        if let root = window?.contentView?.subviews.first {
-            let fittedHeight = ceil(root.fittingSize.height)
-            window?.setContentSize(NSSize(width: 520, height: max(360, fittedHeight)))
-        }
+        fitWindowToContent()
         DispatchQueue.main.asyncAfter(deadline: .now() + 4.0) { [weak self] in
             guard let self, self.cleanupFeedbackLabel.stringValue == message else { return }
             self.cleanupFeedbackLabel.isHidden = true
-            self.window?.contentView?.layoutSubtreeIfNeeded()
-            if let root = self.window?.contentView?.subviews.first {
-                let fittedHeight = ceil(root.fittingSize.height)
-                self.window?.setContentSize(NSSize(width: 520, height: max(360, fittedHeight)))
-            }
+            self.fitWindowToContent()
         }
     }
 

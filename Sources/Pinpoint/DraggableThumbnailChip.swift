@@ -1,20 +1,25 @@
 import AppKit
 import CoreGraphics
+import PinpointCore
 
 /// Draggable thumbnail chip in the bottom action bar.
 /// On drag start, asks the controller to export the annotated PNG to disk and exposes the file URL
 /// so users can drag the image directly into Antigravity / Cursor / Claude / Slack chat boxes.
 @MainActor
 final class DraggableThumbnailChip: NSView, NSDraggingSource {
-    private let thumbView = NSImageView()
+    private static let thumbSize = NSSize(width: 26, height: 18)
+
+    private let thumbView = NSView()
     private let label = NSTextField(labelWithString: "拖出 PNG")
     private var dragStartPoint: NSPoint?
+    private var thumbnail: CGImage?
 
     var onPrepareFileURL: (() -> URL?)?
 
     init(thumbnailImage: CGImage) {
         super.init(frame: .zero)
-        buildUI(thumbnailImage: thumbnailImage)
+        buildUI()
+        updateThumbnail(thumbnailImage)
     }
 
     @available(*, unavailable)
@@ -22,25 +27,25 @@ final class DraggableThumbnailChip: NSView, NSDraggingSource {
         fatalError("init(coder:) has not been implemented")
     }
 
-    private func buildUI(thumbnailImage: CGImage) {
+    private func buildUI() {
         wantsLayer = true
         layer?.cornerRadius = 13
-        layer?.backgroundColor = NSColor.labelColor.withAlphaComponent(0.06).cgColor
-        layer?.borderColor = NSColor.separatorColor.withAlphaComponent(0.45).cgColor
         layer?.borderWidth = 0.5
         translatesAutoresizingMaskIntoConstraints = false
         toolTip = "按住拖拽可直接将标注图拖入聊天窗口或访达"
+        setAccessibilityElement(true)
+        setAccessibilityRole(.image)
+        setAccessibilityLabel("标注图缩略图，可拖出为 PNG 文件")
 
-        let nsThumb = NSImage(cgImage: thumbnailImage, size: NSSize(width: 24, height: 18))
-        thumbView.image = nsThumb
-        thumbView.imageScaling = .scaleProportionallyUpOrDown
         thumbView.wantsLayer = true
+        thumbView.layerContentsRedrawPolicy = .never
         thumbView.layer?.cornerRadius = 4
         thumbView.layer?.masksToBounds = true
+        thumbView.layer?.contentsGravity = .resizeAspectFill
         thumbView.translatesAutoresizingMaskIntoConstraints = false
         NSLayoutConstraint.activate([
-            thumbView.widthAnchor.constraint(equalToConstant: 24),
-            thumbView.heightAnchor.constraint(equalToConstant: 18)
+            thumbView.widthAnchor.constraint(equalToConstant: Self.thumbSize.width),
+            thumbView.heightAnchor.constraint(equalToConstant: Self.thumbSize.height)
         ])
 
         label.font = .systemFont(ofSize: 11.5, weight: .medium)
@@ -50,7 +55,7 @@ final class DraggableThumbnailChip: NSView, NSDraggingSource {
         stack.orientation = .horizontal
         stack.alignment = .centerY
         stack.spacing = 6
-        stack.edgeInsets = NSEdgeInsets(top: 4, left: 6, bottom: 4, right: 10)
+        stack.edgeInsets = NSEdgeInsets(top: 4, left: 7, bottom: 4, right: 11)
         stack.translatesAutoresizingMaskIntoConstraints = false
 
         addSubview(stack)
@@ -63,8 +68,24 @@ final class DraggableThumbnailChip: NSView, NSDraggingSource {
         ])
     }
 
+    override var wantsUpdateLayer: Bool { true }
+
+    override func updateLayer() {
+        let surface = SurfaceColors(for: effectiveAppearance)
+        layer?.backgroundColor = surface.fill
+        layer?.borderColor = surface.border
+    }
+
+    override func resetCursorRects() {
+        addCursorRect(bounds, cursor: .openHand)
+    }
+
+    /// The panel can be moved by its background, which would otherwise swallow this drag.
+    override var mouseDownCanMoveWindow: Bool { false }
+
     func updateThumbnail(_ image: CGImage) {
-        thumbView.image = NSImage(cgImage: image, size: NSSize(width: 28, height: 20))
+        thumbnail = ImageScaler.thumbnail(of: image, maxPixelSide: 160)
+        thumbView.layer?.contents = thumbnail
     }
 
     override func mouseDown(with event: NSEvent) {
@@ -80,16 +101,19 @@ final class DraggableThumbnailChip: NSView, NSDraggingSource {
         guard let fileURL = onPrepareFileURL?() else { return }
 
         let draggingItem = NSDraggingItem(pasteboardWriter: fileURL as NSURL)
-        let previewFrame = bounds
-        if let thumb = thumbView.image {
-            draggingItem.setDraggingFrame(previewFrame, contents: thumb)
+        if let thumbnail {
+            let side: CGFloat = 96
+            let ratio = side / CGFloat(max(thumbnail.width, thumbnail.height))
+            let size = NSSize(width: CGFloat(thumbnail.width) * ratio, height: CGFloat(thumbnail.height) * ratio)
+            let frame = NSRect(x: current.x - size.width / 2, y: current.y - size.height / 2, width: size.width, height: size.height)
+            draggingItem.setDraggingFrame(frame, contents: NSImage(cgImage: thumbnail, size: size))
         } else {
-            draggingItem.setDraggingFrame(previewFrame, contents: nil)
+            draggingItem.setDraggingFrame(bounds, contents: nil)
         }
         beginDraggingSession(with: [draggingItem], event: event, source: self)
     }
 
     func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {
-        context == .outsideApplication ? .copy : .copy
+        .copy
     }
 }
