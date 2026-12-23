@@ -149,6 +149,7 @@ public struct PinpointConfig: Codable, Equatable, Sendable {
     public var maxRecentHistoryCount: Int
     public var autoCleanupPolicy: AutoCleanupPolicy
     public var language: AppLanguage
+    public var showMenuBarIcon: Bool
 
     public static var defaultCapturesDirectoryURL: URL {
         FileManager.default.homeDirectoryForCurrentUser
@@ -168,7 +169,8 @@ public struct PinpointConfig: Codable, Equatable, Sendable {
         closeAfterCopyForAI: Bool = true,
         maxRecentHistoryCount: Int = 20,
         autoCleanupPolicy: AutoCleanupPolicy = .days7,
-        language: AppLanguage = .system
+        language: AppLanguage = .system,
+        showMenuBarIcon: Bool = true
     ) {
         self.captureShortcut = captureShortcut
         self.capturesDirectoryPath = capturesDirectoryPath
@@ -178,6 +180,7 @@ public struct PinpointConfig: Codable, Equatable, Sendable {
         self.maxRecentHistoryCount = max(1, min(100, maxRecentHistoryCount))
         self.autoCleanupPolicy = autoCleanupPolicy
         self.language = language
+        self.showMenuBarIcon = showMenuBarIcon
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -189,6 +192,7 @@ public struct PinpointConfig: Codable, Equatable, Sendable {
         case maxRecentHistoryCount
         case autoCleanupPolicy
         case language
+        case showMenuBarIcon
     }
 
     public init(from decoder: Decoder) throws {
@@ -203,6 +207,12 @@ public struct PinpointConfig: Codable, Equatable, Sendable {
         self.autoCleanupPolicy = try container.decodeIfPresent(AutoCleanupPolicy.self, forKey: .autoCleanupPolicy) ?? .days7
         // Settings saved before 1.0 come from a Chinese-only version.
         self.language = try container.decodeIfPresent(AppLanguage.self, forKey: .language) ?? .chinese
+        self.showMenuBarIcon = try container.decodeIfPresent(Bool.self, forKey: .showMenuBarIcon) ?? true
+    }
+
+    /// A hidden icon comes back while another app owns the shortcut. Otherwise there would be no way left to capture.
+    public func needsMenuBarIcon(shortcutRegistered: Bool) -> Bool {
+        showMenuBarIcon || !shortcutRegistered
     }
 
     public var capturesDirectoryURL: URL {

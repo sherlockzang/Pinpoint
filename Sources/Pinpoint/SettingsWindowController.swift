@@ -14,12 +14,15 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     private let cleanupFeedbackLabel = NSTextField(labelWithString: "")
     private let autoOCRCheckbox = NSButton(checkboxWithTitle: tr("自动识别截图里的文字，写进修改指令（离线）", "Recognize text in screenshots and add it to the instructions (offline)"), target: nil, action: nil)
     private let closeAfterCopyCheckbox = NSButton(checkboxWithTitle: tr("「复制给 AI」后关闭批注窗口", "Close the window after Copy for AI"), target: nil, action: nil)
+    private let menuBarIconCheckbox = NSButton(checkboxWithTitle: tr("在菜单栏显示图标", "Show icon in the menu bar"), target: nil, action: nil)
+    private let menuBarIconHint = NSTextField(wrappingLabelWithString: tr("快捷键照常可用。想回到这里，再打开一次 Pinpoint。", "The shortcut keeps working. Open Pinpoint again to come back here."))
     private let loginItemCheckbox = NSButton(checkboxWithTitle: tr("登录时自动启动 Pinpoint", "Open Pinpoint at login"), target: nil, action: nil)
     private let loginStatusLabel = NSTextField(labelWithString: "")
     private let permissionStatusLabel = NSTextField(labelWithString: "")
 
     var onUpdateConfig: ((@escaping (inout PinpointConfig) -> Void) -> Void)?
     var onLanguageChange: (() -> Void)?
+    var onQuit: (() -> Void)?
     var onClose: (() -> Void)?
 
     init(config: PinpointConfig) {
@@ -108,7 +111,12 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         alignTitle(hotKeyTitle)
         hotKeyHint.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
-        root.addArrangedSubview(makeCard(title: tr("通用", "General"), content: [languageRow, hotKeyRow, hotKeyHint]))
+        menuBarIconCheckbox.target = self
+        menuBarIconCheckbox.action = #selector(handleMenuBarIconToggled)
+        menuBarIconHint.font = .systemFont(ofSize: 11)
+        menuBarIconHint.textColor = .secondaryLabelColor
+
+        root.addArrangedSubview(makeCard(title: tr("通用", "General"), content: [languageRow, hotKeyRow, hotKeyHint, menuBarIconCheckbox, menuBarIconHint]))
 
         // 2. Capture & Output Section
         let pathRow = NSStackView()
@@ -194,6 +202,13 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         root.addArrangedSubview(makeCard(title: tr("截图与批注", "Capture & Annotation"), content: [pathRow, themeRow, cleanupRow, cleanupFeedbackLabel, autoOCRCheckbox, closeAfterCopyCheckbox]))
 
         // 3. System & Permissions Section
+        let quitButton = NSButton(title: tr("退出 Pinpoint", "Quit Pinpoint"), target: self, action: #selector(handleQuit))
+        quitButton.bezelStyle = .rounded
+        quitButton.controlSize = .small
+        let loginRow = NSStackView(views: [loginItemCheckbox, makeFlexSpacer(), quitButton])
+        loginRow.orientation = .horizontal
+        loginRow.alignment = .centerY
+        loginRow.spacing = 8
         loginItemCheckbox.target = self
         loginItemCheckbox.action = #selector(handleLoginItemToggled)
         loginStatusLabel.font = .systemFont(ofSize: 11)
@@ -213,7 +228,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         permRow.addArrangedSubview(makeFlexSpacer())
         permRow.addArrangedSubview(openPermButton)
 
-        root.addArrangedSubview(makeCard(title: tr("系统与权限", "System & Permissions"), content: [loginItemCheckbox, loginStatusLabel, permRow]))
+        root.addArrangedSubview(makeCard(title: tr("系统与权限", "System & Permissions"), content: [loginRow, loginStatusLabel, permRow]))
 
         for card in root.arrangedSubviews {
             card.widthAnchor.constraint(equalTo: root.widthAnchor, constant: -36).isActive = true
@@ -316,6 +331,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         if let idx = AutoCleanupPolicy.allCases.firstIndex(of: config.autoCleanupPolicy) {
             cleanupPopup.selectItem(at: idx)
         }
+        menuBarIconCheckbox.state = config.showMenuBarIcon ? .on : .off
+        menuBarIconHint.isHidden = config.showMenuBarIcon
         autoOCRCheckbox.state = config.enableAutoOCR ? .on : .off
         closeAfterCopyCheckbox.state = config.closeAfterCopyForAI ? .on : .off
     }
@@ -349,6 +366,18 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         config.language = language
         onUpdateConfig? { $0.language = language }
         onLanguageChange?()
+    }
+
+    @objc private func handleMenuBarIconToggled() {
+        let isShown = menuBarIconCheckbox.state == .on
+        config.showMenuBarIcon = isShown
+        menuBarIconHint.isHidden = isShown
+        fitWindowToContent()
+        onUpdateConfig? { $0.showMenuBarIcon = isShown }
+    }
+
+    @objc private func handleQuit() {
+        onQuit?()
     }
 
     @objc private func handleResetShortcut() {

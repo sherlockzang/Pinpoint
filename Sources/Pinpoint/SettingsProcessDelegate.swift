@@ -37,6 +37,15 @@ final class SettingsProcessDelegate: NSObject, NSApplicationDelegate {
         controller.onLanguageChange = { [weak self] in
             self?.reopenInNewLanguage()
         }
+        controller.onQuit = {
+            DistributedNotificationCenter.default().postNotificationName(
+                PinpointIPC.quitNotification,
+                object: nil,
+                userInfo: nil,
+                deliverImmediately: true
+            )
+            NSApp.terminate(nil)
+        }
         controller.onClose = {
             NSApp.terminate(nil)
         }

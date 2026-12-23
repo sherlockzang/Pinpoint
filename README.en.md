@@ -45,6 +45,10 @@ You can drag the thumbnail in the bottom-left corner into a chat or Finder.
 
 A box takes only the words inside it. A pin or an arrow takes only the label or clause it points at, so the AI can find the right spot.
 
+### Menu bar icon
+
+You can hide the icon in Settings. The shortcut keeps working, and opening Pinpoint again brings you back to Settings. If another app takes over the shortcut, the icon returns so you can pick a new one.
+
 ### Language
 
 The interface and the copied instructions are available in English and Simplified Chinese. They follow the system language by default, and you can switch in Settings.

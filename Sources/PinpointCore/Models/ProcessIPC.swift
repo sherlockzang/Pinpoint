@@ -5,6 +5,7 @@ public enum PinpointIPC {
     public static let suiteName = PinpointConfigStore.suiteName
 
     public static let reopenNotification = Notification.Name("com.pinpoint.app.reopen")
+    public static let quitNotification = Notification.Name("com.pinpoint.app.quit")
     public static let configChangedNotification = Notification.Name("com.pinpoint.app.configChanged")
     public static let historyUpdatedNotification = Notification.Name("com.pinpoint.app.historyUpdated")
     public static let focusSettingsNotification = Notification.Name("com.pinpoint.app.focusSettings")

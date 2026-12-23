@@ -75,6 +75,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self?.launchCaptureProcess()
         }
         menuBarController?.isShortcutRegistered = registered
+        menuBarController?.updateIconVisibility()
         menuBarController?.updateShortcutTooltip(config.captureShortcut)
     }
 
@@ -92,11 +93,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             name: PinpointIPC.reopenNotification,
             object: nil
         )
+        dnc.addObserver(
+            self,
+            selector: #selector(handleQuitRequest),
+            name: PinpointIPC.quitNotification,
+            object: nil
+        )
     }
 
     @objc private func handleConfigChanged() {
         configStore.applyLanguage()
         registerConfiguredHotKey()
+    }
+
+    @objc private func handleQuitRequest() {
+        NSApp.terminate(nil)
     }
 
     @objc private func handleReopenRequest() {

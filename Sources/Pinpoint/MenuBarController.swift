@@ -28,8 +28,19 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         super.init()
         menu.delegate = self
         menu.autoenablesItems = false
-        setupStatusItem()
+        updateIconVisibility()
         rebuildMenu()
+    }
+
+    /// Adds or removes the icon to match the settings. Call after a settings or shortcut change.
+    func updateIconVisibility() {
+        let isNeeded = configStore.load().needsMenuBarIcon(shortcutRegistered: isShortcutRegistered)
+        if isNeeded, statusItem == nil {
+            setupStatusItem()
+        } else if !isNeeded, let item = statusItem {
+            NSStatusBar.system.removeStatusItem(item)
+            statusItem = nil
+        }
     }
 
     private func setupStatusItem() {
