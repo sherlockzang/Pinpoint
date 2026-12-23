@@ -57,7 +57,7 @@ Download `Pinpoint-x.y.z.zip` from Releases, unzip it, and move `Pinpoint.app` t
 
 ## Data and privacy
 
-Capturing, text recognition and annotation all happen on your Mac. The app never connects to the internet.
+Capturing, text recognition and annotation all happen on your Mac. The app never connects to the internet, and the full source is here for you to check.
 
 - Annotated images are saved in `~/.pinpoint/captures` and removed after 7 days by default. You can change both in Settings.
 - Redaction rewrites the pixels of the exported image, and the hidden text is left out of the Markdown.
@@ -82,3 +82,7 @@ bash Scripts/deploy-local.sh
 ```
 
 Installs the app from `dist/` into `/Applications` and starts it. It does not rebuild, so run the previous command after changing code.
+
+## License
+
+[MIT](LICENSE)

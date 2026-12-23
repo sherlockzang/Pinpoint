@@ -57,7 +57,7 @@
 
 ## 数据与隐私
 
-截图、文字识别和批注都在本机完成，应用不联网。
+截图、文字识别和批注都在本机完成，应用不联网。源码全部公开，可以自己查证。
 
 - 标注图默认存放在 `~/.pinpoint/captures`，超过 7 天自动清理，可在设置里修改。
 - 打码直接改写导出图片的像素，被遮住的文字也不会出现在 Markdown 里。
@@ -87,3 +87,7 @@ bash Scripts/deploy-local.sh
 
 - `Sources/PinpointCore`：数据模型、坐标换算、取色、文字匹配、渲染、Markdown 生成、存储与清理，不依赖 AppKit。
 - `Sources/Pinpoint`：AppKit 界面。常驻的菜单栏进程不创建窗口，截图、批注和设置分别在 `--capture`、`--edit`、`--settings` 子进程里运行，关闭后内存全部归还系统。
+
+## 许可证
+
+[MIT](LICENSE)
