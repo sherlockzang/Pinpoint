@@ -8,7 +8,7 @@ final class AnnotationSidebarView: NSView {
     private let scrollView = NSScrollView()
     private let rowsStack = NSStackView()
     private let emptyHintLabel = NSTextField(wrappingLabelWithString: tr("在截图上点击或拖动来添加批注\n\n1 单点   2 框选   3 箭头   4 打码\n写完意见按 ↩ 回到画布，⌘↩ 复制给 AI", "Click or drag on the screenshot to annotate\n\n1 Pin   2 Box   3 Arrow   4 Redact\n↩ returns to the canvas, ⌘↩ copies for AI"))
-    private let globalNoteField = NSTextField()
+    private let globalNoteField = GrowingTextField(maximumLines: 5)
 
     private var rowViewsByID: [UUID: AnnotationRowView] = [:]
     private var lastSelectedID: UUID?
@@ -126,8 +126,6 @@ final class AnnotationSidebarView: NSView {
         noteTitle.textColor = .secondaryLabelColor
 
         globalNoteField.placeholderString = tr("例如：保持深色模式对比度与现有间距风格", "e.g. Keep the current spacing and contrast")
-        globalNoteField.font = .systemFont(ofSize: 12)
-        globalNoteField.bezelStyle = .roundedBezel
         globalNoteField.delegate = self
         globalNoteField.translatesAutoresizingMaskIntoConstraints = false
 
@@ -293,7 +291,7 @@ private final class AnnotationRowView: NSView, NSTextFieldDelegate {
     private let badgeView = NumberBadgeView()
     private let kindLabel = NSTextField(labelWithString: "")
     private let deleteButton = NSButton()
-    private let commentField = NSTextField()
+    private let commentField = GrowingTextField()
     private let coordsLabel = NSTextField(labelWithString: "")
     private let colorSwatch = NSView()
     private let hexLabel = NSTextField(labelWithString: "")
@@ -351,8 +349,6 @@ private final class AnnotationRowView: NSView, NSTextFieldDelegate {
         topRow.addArrangedSubview(deleteButton)
 
         commentField.placeholderString = tr("写下修改意见，如：圆角改为 8px", "What should change? e.g. 8px corners")
-        commentField.font = .systemFont(ofSize: 12)
-        commentField.bezelStyle = .roundedBezel
         commentField.delegate = self
         commentField.focusRingType = .default
 
