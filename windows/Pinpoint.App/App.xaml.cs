@@ -76,11 +76,21 @@ public partial class App : Application
 
         _coordinator = new AppCoordinator();
         _singleInstance.ReopenRequested += () => _coordinator.ShowSettings();
+        SessionEnding += OnSessionEnding;
         _coordinator.Start();
 
         if (HasFlag(e.Args, "--open-settings"))
         {
             _coordinator.ShowSettings();
+        }
+    }
+
+    private void OnSessionEnding(object sender, SessionEndingCancelEventArgs e)
+    {
+        if (_coordinator?.HasUnsavedEditorWork == true)
+        {
+            e.Cancel = true;
+            Dispatcher.BeginInvoke(() => _coordinator.PromptUnsavedEditorOnSessionEnding());
         }
     }
 

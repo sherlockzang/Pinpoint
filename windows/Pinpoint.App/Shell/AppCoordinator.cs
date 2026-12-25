@@ -28,6 +28,14 @@ public sealed class AppCoordinator : IDisposable
 
     private AnnotationEditorWindow? _editorWindow;
     private SettingsWindow? _settingsWindow;
+    private bool _disposed;
+
+    public bool HasUnsavedEditorWork => _editorWindow?.HasUnsavedWork == true;
+    public bool IsDisposed => _disposed;
+    public Action? ShutdownAction { get; set; }
+
+    internal void AttachEditorForTest(AnnotationEditorWindow editor) => _editorWindow = editor;
+    internal SettingsWindow? CurrentSettingsWindowForTest => _settingsWindow;
 
     /// <summary>Optional OCR handler wired in Step 7.</summary>
     public Func<PixelBuffer, SizeD, Task<(List<Pinpoint.Core.Models.OCRTextBlock> Blocks, string? UnavailableReason)>>? OcrHandler { get; set; }
@@ -236,14 +244,53 @@ public sealed class AppCoordinator : IDisposable
         }
     }
 
-    public void Quit()
+    public void PromptUnsavedEditorOnSessionEnding()
     {
-        Dispose();
-        Application.Current?.Shutdown(0);
+        if (_editorWindow is { HasUnsavedWork: true } editor)
+        {
+            editor.Activate();
+            editor.RequestCloseWithConfirmation();
+        }
     }
+
+    public bool TryQuit()
+    {
+        if (_editorWindow is { HasUnsavedWork: true } editor)
+        {
+            editor.Activate();
+            if (!editor.RequestCloseWithConfirmation())
+            {
+                return false;
+            }
+        }
+        else if (_editorWindow is not null)
+        {
+            _editorWindow.Close();
+        }
+
+        if (_settingsWindow is not null)
+        {
+            _settingsWindow.Close();
+        }
+
+        Dispose();
+        if (ShutdownAction is not null)
+        {
+            ShutdownAction();
+        }
+        else
+        {
+            Application.Current?.Shutdown(0);
+        }
+        return true;
+    }
+
+    public void Quit() => TryQuit();
 
     public void Dispose()
     {
+        if (_disposed) return;
+        _disposed = true;
         SystemEvents.UserPreferenceChanged -= OnUserPreferenceChanged;
         _overlayController.Dismiss();
         _hotKeyManager.Dispose();

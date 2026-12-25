@@ -31,6 +31,7 @@ public partial class AnnotationEditorWindow : Window
     private (Guid Id, DateTime Timestamp)? _lastNudge;
     private DispatcherTimer? _statusTimer;
     private bool _allowCloseWithoutPrompt;
+    private bool _didClose;
     private bool _isExporting;
     private string? _savedFilePath;
     private bool _hasExported;
@@ -42,6 +43,8 @@ public partial class AnnotationEditorWindow : Window
     public Func<PixelBuffer, AnnotationDocument, bool>? CopyImageHandler { get; set; }
     /// <summary>Hooked in Step 7 for Windows.Media.Ocr.</summary>
     public Func<PixelBuffer, SizeD, Task<(List<OCRTextBlock> Blocks, string? UnavailableReason)>>? OcrHandler { get; set; }
+    /// <summary>Prompts user whether to discard unsaved annotations; returns true to discard, false to keep editing.</summary>
+    public Func<AnnotationEditorWindow, bool>? ConfirmDiscardPrompt { get; set; }
 
     public event Action? Finished;
 
@@ -81,12 +84,26 @@ public partial class AnnotationEditorWindow : Window
         };
         Unloaded += (_, _) => ThemeManager.ThemeChanged -= _onThemeChanged;
         Closing += OnWindowClosing;
+        Closed += (_, _) =>
+        {
+            _didClose = true;
+            Finished?.Invoke();
+        };
 
         ApplyWindowSizeForCapture(document.Geometry.LogicalSize);
         ApplyLocalization();
         WireCallbacks();
         SyncAllUI();
     }
+
+    internal void AddAnnotationForTest(AnnotationItem item)
+    {
+        _document = _document with { Annotations = [.. _document.Annotations, item] };
+        _selectedId = item.Id;
+        SyncAllUI();
+    }
+
+    internal AnnotationDocument CurrentDocumentForTest => _document;
 
     /// <summary>Seeds sample annotations &amp; OCR status for deterministic CI gallery screenshots.</summary>
     public void SeedPreviewState(IEnumerable<AnnotationItem> annotations, IEnumerable<RedactionRegion> redactions, string globalNote = "", string ocrStatus = "")
@@ -635,7 +652,6 @@ public partial class AnnotationEditorWindow : Window
         {
             _allowCloseWithoutPrompt = true;
             Close();
-            Finished?.Invoke();
         }
         else
         {
@@ -684,41 +700,55 @@ public partial class AnnotationEditorWindow : Window
 
     public void CloseAfterConfirmation()
     {
-        if (_isExporting) return;
-        if (!HasUnsavedWork)
-        {
-            _allowCloseWithoutPrompt = true;
-            Close();
-            Finished?.Invoke();
-            return;
-        }
+        RequestCloseWithConfirmation();
+    }
 
-        var result = MessageBox.Show(
-            this,
-            L.Tr("这些批注还没有复制或导出，关闭后无法找回。", "They have not been copied or exported, and cannot be recovered after closing."),
-            L.Tr("放弃这次批注？", "Discard these annotations?"),
-            MessageBoxButton.OKCancel,
-            MessageBoxImage.Question,
-            MessageBoxResult.Cancel);
-
-        if (result == MessageBoxResult.OK)
+    public bool RequestCloseWithConfirmation()
+    {
+        if (_didClose)
         {
-            _allowCloseWithoutPrompt = true;
-            Close();
-            Finished?.Invoke();
+            return true;
         }
+        if (_isExporting)
+        {
+            return false;
+        }
+        Close();
+        return _didClose;
+    }
+
+    private static bool ShowDefaultDiscardDialog(AnnotationEditorWindow owner)
+    {
+        var dialog = new ConfirmDiscardDialog { Owner = owner };
+        return dialog.ShowDialog() == true;
     }
 
     private void OnWindowClosing(object? sender, CancelEventArgs e)
     {
-        if (_allowCloseWithoutPrompt) return;
-        if (!HasUnsavedWork)
+        if (_allowCloseWithoutPrompt)
         {
-            Finished?.Invoke();
             return;
         }
-        e.Cancel = true;
-        CloseAfterConfirmation();
+        if (_isExporting)
+        {
+            e.Cancel = true;
+            return;
+        }
+        if (!HasUnsavedWork)
+        {
+            return;
+        }
+
+        // Ask synchronously inside Closing and NEVER call Close() re-entrantly.
+        var discard = (ConfirmDiscardPrompt ?? ShowDefaultDiscardDialog)(this);
+        if (discard)
+        {
+            _allowCloseWithoutPrompt = true;
+        }
+        else
+        {
+            e.Cancel = true;
+        }
     }
 
     private void ShowTemporaryStatus(string message)
