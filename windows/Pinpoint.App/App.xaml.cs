@@ -239,6 +239,7 @@ public partial class App : Application
                             ? "System OCR ready (sample preview)."
                             : "系统文字识别已就绪（示例预览）。"
                     };
+                    settings.RefreshFromStore();
                     var content = (FrameworkElement)settings.Content;
                     content.Measure(new Size(540, double.PositiveInfinity));
                     var h = Math.Max(480, Math.Ceiling(content.DesiredSize.Height));
@@ -249,9 +250,9 @@ public partial class App : Application
                         HotKeyShortcut.DefaultCapture,
                         shortcutTaken: true,
                         sampleEntries);
-                    trayCard.Measure(new Size(320, double.PositiveInfinity));
+                    trayCard.Measure(new Size(400, double.PositiveInfinity));
                     var th = Math.Ceiling(trayCard.DesiredSize.Height);
-                    ScreenshotHelper.SaveVisualPng(trayCard, 320, th, Path.Combine(outputDir, $"tray-{suffix}.png"));
+                    ScreenshotHelper.SaveVisualPng(trayCard, 400, th, Path.Combine(outputDir, $"tray-{suffix}.png"));
                 }
             }
 

@@ -30,7 +30,7 @@ public sealed class AppCoordinator : IDisposable
     private SettingsWindow? _settingsWindow;
 
     /// <summary>Optional OCR handler wired in Step 7.</summary>
-    public Func<PixelBuffer, SizeD, Task<(List<OCRTextBlock> Blocks, string? UnavailableReason)>>? OcrHandler { get; set; }
+    public Func<PixelBuffer, SizeD, Task<(List<Pinpoint.Core.Models.OCRTextBlock> Blocks, string? UnavailableReason)>>? OcrHandler { get; set; }
     /// <summary>Optional OCR availability note shown in Settings (wired in Step 7).</summary>
     public Func<string?>? OcrAvailabilityNoteProvider { get; set; }
 
@@ -47,6 +47,9 @@ public sealed class AppCoordinator : IDisposable
         _trayController.OpenCapturesDirectoryRequested += OpenCapturesDirectory;
         _trayController.OpenSettingsRequested += ShowSettings;
         _trayController.QuitRequested += Quit;
+
+        OcrHandler = Ocr.WindowsOcrEngine.RecognizeAsync;
+        OcrAvailabilityNoteProvider = () => Ocr.WindowsOcrEngine.GetAvailability().SettingsNote;
     }
 
     public void Start()
@@ -196,6 +199,7 @@ public sealed class AppCoordinator : IDisposable
         {
             OcrAvailabilityNoteProvider = OcrAvailabilityNoteProvider
         };
+        win.RefreshFromStore();
         win.ConfigChanged += _ => RegisterConfiguredHotKey();
         win.LanguageChanged += () =>
         {

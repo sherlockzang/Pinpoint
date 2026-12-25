@@ -33,6 +33,25 @@ jobs:
         shell: pwsh
         run: dotnet build windows/Pinpoint.sln -c Release
 
+      - name: Inspect and optionally install OCR language packs
+        shell: pwsh
+        run: |
+          try {
+            Add-WindowsCapability -Online -Name "Language.OCR~~~zh-CN~0.0.1.0" -ErrorAction Stop | Out-Null
+            Write-Host "Installed Language.OCR~~~zh-CN~0.0.1.0"
+          } catch {
+            Write-Host "Could not install zh-CN OCR pack: $($_.Exception.Message)"
+          }
+          try {
+            Add-Type -AssemblyName System.Runtime.WindowsRuntime
+            [void][Windows.Media.Ocr.OcrEngine, Windows.Foundation, ContentType=WindowsRuntime]
+            $langs = [Windows.Media.Ocr.OcrEngine]::AvailableRecognizerLanguages | ForEach-Object { "$($_.LanguageTag) ($($_.DisplayName))" }
+            if ($langs) { Write-Host "OCR languages: $($langs -join ', ')" }
+            else { Write-Host "OCR languages: NONE" }
+          } catch {
+            Write-Host "OCR inspection note: $($_.Exception.Message)"
+          }
+
       - name: Run unit tests
         shell: pwsh
         run: dotnet test windows/Pinpoint.sln -c Release --no-build --logger "trx;LogFileName=results.trx"
