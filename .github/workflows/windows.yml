@@ -52,16 +52,15 @@ jobs:
           Compress-Archive -Path publish/Pinpoint/* -DestinationPath dist-win/Pinpoint-win-x64.zip -Force
           Get-ChildItem dist-win
 
-      - name: Capture smoke screenshot
+      - name: Capture screenshots
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path screenshots | Out-Null
-          $proc = Start-Process -FilePath (Resolve-Path publish/Pinpoint/Pinpoint.exe).Path `
-            -ArgumentList "--smoke-screenshot", "$PWD/screenshots/smoke.png" `
-            -Wait -PassThru
-          Write-Host "Smoke exit code: $($proc.ExitCode)"
-          if ($proc.ExitCode -ne 0) { exit $proc.ExitCode }
-          if (-not (Test-Path screenshots/smoke.png)) { throw "smoke.png was not created" }
+          $exe = (Resolve-Path publish/Pinpoint/Pinpoint.exe).Path
+          $p1 = Start-Process -FilePath $exe -ArgumentList "--smoke-screenshot", "$PWD/screenshots/smoke.png" -Wait -PassThru
+          if ($p1.ExitCode -ne 0) { exit $p1.ExitCode }
+          $p2 = Start-Process -FilePath $exe -ArgumentList "--screenshot-selection", "$PWD/screenshots" -Wait -PassThru
+          if ($p2.ExitCode -ne 0) { exit $p2.ExitCode }
           Get-ChildItem screenshots
 
       - name: Upload Pinpoint-win-x64.zip

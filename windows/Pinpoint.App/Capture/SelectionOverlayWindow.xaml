@@ -1,0 +1,147 @@
+<Window x:Class="Pinpoint.App.Capture.SelectionOverlayWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        WindowStyle="None"
+        ResizeMode="NoResize"
+        AllowsTransparency="False"
+        ShowInTaskbar="False"
+        Topmost="True"
+        Background="Black"
+        Cursor="Cross"
+        Focusable="True"
+        InputMethod.IsInputMethodEnabled="False">
+    <Grid x:Name="RootGrid"
+          ClipToBounds="True"
+          InputMethod.IsInputMethodEnabled="False">
+        <Image x:Name="BackgroundImage"
+               Stretch="Fill"
+               SnapsToDevicePixels="True"
+               RenderOptions.BitmapScalingMode="NearestNeighbor" />
+        <Canvas x:Name="OverlayCanvas"
+                IsHitTestVisible="False"
+                ClipToBounds="True">
+            <!-- Dimmed scrim with even-odd cutout -->
+            <Path x:Name="ScrimPath"
+                  Fill="#57000000" />
+            <!-- Crosshair lines -->
+            <Line x:Name="VerticalLine"
+                  Stroke="#8CFFFFFF"
+                  StrokeThickness="1"
+                  StrokeDashArray="4,3"
+                  Visibility="Collapsed" />
+            <Line x:Name="HorizontalLine"
+                  Stroke="#8CFFFFFF"
+                  StrokeThickness="1"
+                  StrokeDashArray="4,3"
+                  Visibility="Collapsed" />
+            <!-- Selection / hover outline -->
+            <Rectangle x:Name="SelectionRect"
+                       Fill="Transparent"
+                       Stroke="#F2FFFFFF"
+                       StrokeThickness="1.5"
+                       Visibility="Collapsed" />
+            <Rectangle x:Name="SelectionDashRect"
+                       Fill="Transparent"
+                       Stroke="#FFFF3B30"
+                       StrokeThickness="1"
+                       StrokeDashArray="5,4"
+                       Visibility="Collapsed" />
+            <!-- Corner handles -->
+            <Path x:Name="HandlesPath"
+                  Fill="White"
+                  Stroke="#73000000"
+                  StrokeThickness="0.75"
+                  Visibility="Collapsed" />
+            <!-- Size readout pill -->
+            <Border x:Name="SizePill"
+                    Background="#C7000000"
+                    BorderBrush="#2EFFFFFF"
+                    BorderThickness="0.75"
+                    CornerRadius="6"
+                    Padding="8,4"
+                    Visibility="Collapsed">
+                <TextBlock x:Name="SizePillText"
+                           Foreground="White"
+                           FontSize="11.5"
+                           FontWeight="SemiBold"
+                           FontFamily="Consolas, Segoe UI" />
+            </Border>
+            <!-- Bottom hint pill -->
+            <Border x:Name="HintPill"
+                    Background="#C7000000"
+                    BorderBrush="#2EFFFFFF"
+                    BorderThickness="0.75"
+                    CornerRadius="12"
+                    Padding="16,9">
+                <TextBlock x:Name="HintPillText"
+                           Foreground="White"
+                           FontSize="12.5"
+                           FontWeight="Medium" />
+            </Border>
+            <!-- Magnifier loupe -->
+            <Border x:Name="LoupeCard"
+                    Width="132"
+                    Height="166"
+                    Background="#F51A1A1F"
+                    BorderBrush="#42FFFFFF"
+                    BorderThickness="1"
+                    CornerRadius="11"
+                    ClipToBounds="True"
+                    Visibility="Collapsed">
+                <Border.Effect>
+                    <DropShadowEffect BlurRadius="14" ShadowDepth="3" Opacity="0.45" Color="Black" />
+                </Border.Effect>
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="132" />
+                        <RowDefinition Height="34" />
+                    </Grid.RowDefinitions>
+                    <Grid Grid.Row="0" ClipToBounds="True">
+                        <Image x:Name="LoupeImage"
+                               Width="132"
+                               Height="132"
+                               Stretch="Fill"
+                               RenderOptions.BitmapScalingMode="NearestNeighbor" />
+                        <Rectangle x:Name="LoupeReticle"
+                                   Width="12"
+                                   Height="12"
+                                   HorizontalAlignment="Center"
+                                   VerticalAlignment="Center"
+                                   Stroke="#FFFF3B30"
+                                   StrokeThickness="1.5"
+                                   Fill="Transparent" />
+                    </Grid>
+                    <Grid Grid.Row="1" Margin="10,0">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <Border x:Name="LoupeSwatch"
+                                Grid.Column="0"
+                                Width="14"
+                                Height="14"
+                                CornerRadius="3.5"
+                                BorderBrush="#73FFFFFF"
+                                BorderThickness="0.75"
+                                VerticalAlignment="Center" />
+                        <TextBlock x:Name="LoupeHexText"
+                                   Grid.Column="1"
+                                   Margin="6,0,0,0"
+                                   Foreground="White"
+                                   FontSize="12"
+                                   FontWeight="SemiBold"
+                                   FontFamily="Consolas, Segoe UI"
+                                   VerticalAlignment="Center" />
+                        <TextBlock Grid.Column="2"
+                                   Text="sRGB"
+                                   Foreground="#99FFFFFF"
+                                   FontSize="9"
+                                   FontWeight="Medium"
+                                   VerticalAlignment="Center" />
+                    </Grid>
+                </Grid>
+            </Border>
+        </Canvas>
+    </Grid>
+</Window>
