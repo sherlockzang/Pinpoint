@@ -214,12 +214,4 @@ public static class AnnotationRenderer
         buf.ForceOpaqueAlpha();
         return buf;
     }
-
-    public static BitmapSource ConvertToSrgbBitmap(BitmapSource source, ColorContext sourceColorContext)
-    {
-        var target = new ColorContext(PixelFormats.Bgra32);
-        var converted = new ColorConvertedBitmap(source, sourceColorContext, target, PixelFormats.Bgra32);
-        converted.Freeze();
-        return converted;
-    }
 }

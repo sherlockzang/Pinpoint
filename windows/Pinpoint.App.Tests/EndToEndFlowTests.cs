@@ -497,13 +497,13 @@ public class EndToEndFlowTests
                 PressKey(VK_RETURN);
                 Thread.Sleep(200);
 
-                // 6) TEMPORARILY DISABLED FOR E1 RED PROOF: Add Mosaic (#4) over the lower half of the stripe patch
-                // PressKey(VK_4);
-                // Thread.Sleep(120);
-                // DragMouse(
-                //     canvasLeft + (int)(canvasW * 0.20), canvasTop + (int)(canvasH * 0.48),
-                //     canvasLeft + (int)(canvasW * 0.62), canvasTop + (int)(canvasH * 0.76));
-                // Thread.Sleep(250);
+                // 6) Add Mosaic (#4) over the lower half of the stripe patch (leaving y=90 unredacted)
+                PressKey(VK_4);
+                Thread.Sleep(120);
+                DragMouse(
+                    canvasLeft + (int)(canvasW * 0.20), canvasTop + (int)(canvasH * 0.48),
+                    canvasLeft + (int)(canvasW * 0.62), canvasTop + (int)(canvasH * 0.76));
+                Thread.Sleep(250);
 
                 // 7) Press Ctrl+Enter to Copy for AI & export PNG
                 PressChord(VK_CONTROL, VK_RETURN);

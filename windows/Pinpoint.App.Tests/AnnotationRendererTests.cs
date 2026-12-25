@@ -182,21 +182,6 @@ public class AnnotationRendererTests
     }
 
     [Fact]
-    public void ConvertsDisplayP3ColorContextToSrgb()
-    {
-        RunOnSta(() =>
-        {
-            var src = new PixelBuffer(4, 4, PixelChannelOrder.Bgra32);
-            src.WriteRaw(0, 0, 51, 179, 77, 255); // #33B34D in raw bytes
-            var bmp = Capture.CapturedDisplay.CreateFrozenBitmap(src);
-            var srgbCtx = new ColorContext(PixelFormats.Bgra32);
-            var converted = AnnotationRenderer.ConvertToSrgbBitmap(bmp, srgbCtx);
-            Assert.Equal(4, converted.PixelWidth);
-            Assert.Equal(4, converted.PixelHeight);
-        });
-    }
-
-    [Fact]
     public void ClipboardRollbackRespectsSequenceNumber()
     {
         RunOnSta(() =>
