@@ -40,7 +40,12 @@ public sealed class TrayIconController : IDisposable
     public event Action? OpenSettingsRequested;
     public event Action? QuitRequested;
 
-    public TrayIconController(
+    public TrayIconController(PinpointConfigStore configStore)
+        : this(configStore, null, null, null)
+    {
+    }
+
+    internal TrayIconController(
         PinpointConfigStore configStore,
         Func<uint, NativeMethods.NOTIFYICONDATAW, bool>? shellNotifyIcon = null,
         TimeSpan? retryInterval = null,
