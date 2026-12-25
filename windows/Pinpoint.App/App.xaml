@@ -6,7 +6,7 @@
     <Application.Resources>
         <ResourceDictionary>
             <ResourceDictionary.MergedDictionaries>
-                <ResourceDictionary Source="Themes/LightTheme.xaml" />
+                <ResourceDictionary Source="pack://application:,,,/Pinpoint;component/Themes/LightTheme.xaml" />
             </ResourceDictionary.MergedDictionaries>
 
             <Style TargetType="{x:Type editor:GrowingTextBox}">

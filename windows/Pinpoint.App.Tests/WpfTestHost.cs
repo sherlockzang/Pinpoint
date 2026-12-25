@@ -8,6 +8,7 @@ internal static class WpfTestHost
     private static readonly object Gate = new();
     private static Thread? _staThread;
     private static Dispatcher? _dispatcher;
+    private static Exception? _startupError;
     private static readonly ManualResetEventSlim Ready = new(false);
 
     private static Dispatcher EnsureStaDispatcher()
@@ -18,20 +19,43 @@ internal static class WpfTestHost
             {
                 return _dispatcher;
             }
+            if (_startupError is not null)
+            {
+                System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(_startupError).Throw();
+            }
 
             _staThread = new Thread(() =>
             {
-                var app = new Pinpoint.App.App();
-                app.InitializeComponent();
-                app.ShutdownMode = ShutdownMode.OnExplicitShutdown;
-                _dispatcher = Dispatcher.CurrentDispatcher;
-                Ready.Set();
-                Dispatcher.Run();
+                try
+                {
+                    var app = new Pinpoint.App.App();
+                    app.InitializeComponent();
+                    app.ShutdownMode = ShutdownMode.OnExplicitShutdown;
+                    _dispatcher = Dispatcher.CurrentDispatcher;
+                }
+                catch (Exception ex)
+                {
+                    _startupError = ex;
+                }
+                finally
+                {
+                    Ready.Set();
+                }
+
+                if (_dispatcher is not null)
+                {
+                    Dispatcher.Run();
+                }
             });
             _staThread.SetApartmentState(ApartmentState.STA);
             _staThread.IsBackground = true;
             _staThread.Start();
             Ready.Wait();
+
+            if (_startupError is not null)
+            {
+                System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(_startupError).Throw();
+            }
             return _dispatcher!;
         }
     }

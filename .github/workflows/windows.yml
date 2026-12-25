@@ -69,7 +69,7 @@ jobs:
 
       - name: Run unit and integration tests
         shell: pwsh
-        run: dotnet test windows/Pinpoint.sln -c Release --no-build --filter "Category!=E2E" --logger "trx;LogFileName=results.trx"
+        run: dotnet test windows/Pinpoint.sln -c Release --no-build --filter "Category!=E2E" --blame-hang-timeout 30s --verbosity normal --logger "trx;LogFileName=results.trx"
 
       - name: Publish self-contained single-file
         shell: pwsh

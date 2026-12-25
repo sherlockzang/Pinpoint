@@ -46,7 +46,11 @@ internal static class ThemeManager
     public static void Apply(bool isDark)
     {
         _isDark = isDark;
-        var uri = new Uri(isDark ? "Themes/DarkTheme.xaml" : "Themes/LightTheme.xaml", UriKind.Relative);
+        var uri = new Uri(
+            isDark
+                ? "pack://application:,,,/Pinpoint;component/Themes/DarkTheme.xaml"
+                : "pack://application:,,,/Pinpoint;component/Themes/LightTheme.xaml",
+            UriKind.Absolute);
         var dict = new ResourceDictionary { Source = uri };
 
         var merged = Application.Current.Resources.MergedDictionaries;
