@@ -58,7 +58,7 @@ public partial class App : Application
             Directory.CreateDirectory(outputDir);
             foreach (var lang in new[] { DisplayLanguage.Chinese, DisplayLanguage.English })
             {
-                Localization.Use(lang);
+                Pinpoint.Core.Models.Localization.Use(lang);
                 var isEn = lang == DisplayLanguage.English;
                 var (backdrop, sampleWin) = SampleSceneFactory.BuildDesktopBackdrop(isEn, 1280, 800);
                 var monitor = new MonitorDescriptor(1, new RectD(0, 0, 1280, 800), 1.0);

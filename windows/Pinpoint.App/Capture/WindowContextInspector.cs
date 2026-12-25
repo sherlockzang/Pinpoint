@@ -59,7 +59,7 @@ public static class WindowContextInspector
             double alpha = 1.0;
             if ((exStyle & NativeMethods.WS_EX_LAYERED) != 0)
             {
-                if (NativeMethods.GetLayeredWindowAttributes(hWnd, out _, out var bAlpha, out var flags)
+                if (NativeMethods.GetLayeredWindowAttributes(hWnd, out uint crKey, out byte bAlpha, out uint flags)
                     && (flags & NativeMethods.LWA_ALPHA) != 0)
                 {
                     if (bAlpha <= 2)
