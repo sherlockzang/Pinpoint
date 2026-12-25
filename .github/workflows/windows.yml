@@ -36,11 +36,26 @@ jobs:
       - name: Inspect and optionally install OCR language packs
         shell: pwsh
         run: |
-          try {
-            Add-WindowsCapability -Online -Name "Language.OCR~~~zh-CN~0.0.1.0" -ErrorAction Stop | Out-Null
-            Write-Host "Installed Language.OCR~~~zh-CN~0.0.1.0"
-          } catch {
-            Write-Host "Could not install zh-CN OCR pack: $($_.Exception.Message)"
+          $cap = Get-WindowsCapability -Online -Name "Language.OCR~~~zh-CN~0.0.1.0" -ErrorAction SilentlyContinue
+          if ($cap -and $cap.State -eq "Installed") {
+            Write-Host "OCR pack Language.OCR~~~zh-CN~0.0.1.0 already installed"
+          } else {
+            Write-Host "Attempting to install Language.OCR~~~zh-CN~0.0.1.0 (90s timeout)..."
+            $job = Start-Job -ScriptBlock {
+              Add-WindowsCapability -Online -Name "Language.OCR~~~zh-CN~0.0.1.0" -ErrorAction Stop | Out-Null
+            }
+            if (Wait-Job $job -Timeout 90) {
+              try {
+                Receive-Job $job -ErrorAction Stop | Out-Null
+                Write-Host "Installed Language.OCR~~~zh-CN~0.0.1.0"
+              } catch {
+                Write-Host "Could not install zh-CN OCR pack: $($_.Exception.Message)"
+              }
+            } else {
+              Stop-Job $job -ErrorAction SilentlyContinue
+              Write-Host "Timed out installing zh-CN OCR pack after 90s; continuing without it."
+            }
+            Remove-Job $job -Force -ErrorAction SilentlyContinue
           }
           try {
             Add-Type -AssemblyName System.Runtime.WindowsRuntime
