@@ -28,8 +28,11 @@ public class EndToEndFlowTests
     private const uint MOUSEEVENTF_ABSOLUTE = 0x8000;
 
     private const ushort VK_RETURN = 0x0D;
+    private const ushort VK_TAB = 0x09;
     private const ushort VK_CONTROL = 0x11;
     private const ushort VK_MENU = 0x12; // Alt
+    private const ushort VK_ESCAPE = 0x1B;
+    private const ushort VK_F4 = 0x73;
     private const ushort VK_1 = 0x31;
     private const ushort VK_2 = 0x32;
     private const ushort VK_3 = 0x33;
@@ -101,6 +104,136 @@ public class EndToEndFlowTests
 
     [DllImport("user32.dll")]
     private static extern bool SetForegroundWindow(IntPtr hWnd);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern int GetWindowTextW(IntPtr hWnd, System.Text.StringBuilder lpString, int nMaxCount);
+
+    [DllImport("user32.dll")]
+    private static extern bool IsWindow(IntPtr hWnd);
+
+    private static string GetTitle(IntPtr hWnd)
+    {
+        var sb = new System.Text.StringBuilder(256);
+        GetWindowTextW(hWnd, sb, sb.Capacity);
+        return sb.ToString();
+    }
+
+    [Fact]
+    public void CloseEditorWithAltF4KeepEditingThenDiscardKeepsAppAlive()
+    {
+        var exePath = Environment.GetEnvironmentVariable("PINPOINT_TEST_EXE");
+        if (string.IsNullOrWhiteSpace(exePath) || !File.Exists(exePath))
+        {
+            exePath = Path.Combine(AppContext.BaseDirectory, "Pinpoint.exe");
+        }
+        Assert.True(File.Exists(exePath), $"Pinpoint executable not found at: {exePath}");
+
+        var tempRoot = Path.Combine(Path.GetTempPath(), $"PinpointE2EClose-{Guid.NewGuid():N}");
+        var appDataDir = Path.Combine(tempRoot, "appdata");
+        var homeDir = Path.Combine(tempRoot, "home");
+        var capturesDir = Path.Combine(homeDir, ".pinpoint", "captures");
+        Directory.CreateDirectory(appDataDir);
+        Directory.CreateDirectory(capturesDir);
+
+        var configStore = new PinpointConfigStore(Path.Combine(appDataDir, "config.json"));
+        configStore.Save(new PinpointConfig
+        {
+            CaptureShortcut = HotKeyShortcut.DefaultCapture, // Alt+Q
+            CapturesDirectoryPath = capturesDir,
+            Language = AppLanguage.English,
+            EnableAutoOCR = false,
+            CloseAfterCopyForAI = true,
+            ShowTrayIcon = false
+        });
+
+        var instanceId = $"e2e-close-{Guid.NewGuid():N}";
+        Process? appProc = null;
+        try
+        {
+            var psi = new ProcessStartInfo
+            {
+                FileName = exePath,
+                Arguments = $"--instance-id {instanceId}",
+                UseShellExecute = false
+            };
+            psi.Environment["PINPOINT_APPDATA_DIR"] = appDataDir;
+            psi.Environment["PINPOINT_HOME_DIR"] = homeDir;
+            psi.Environment["PINPOINT_INSTANCE_ID"] = instanceId;
+            appProc = Process.Start(psi)!;
+            Thread.Sleep(1500);
+
+            // Open selection overlay with Alt+Q and drag a 300x200 capture
+            PressChord(VK_MENU, VK_Q);
+            var overlayHwnd = WaitForWindow((uint)appProc.Id, r => (r.Right - r.Left) >= 600 && (r.Bottom - r.Top) >= 400, timeoutMs: 8000);
+            Assert.True(overlayHwnd != IntPtr.Zero, "Selection overlay did not appear.");
+            SetForegroundWindow(overlayHwnd);
+            Thread.Sleep(200);
+            DragMouse(120, 120, 420, 320);
+
+            var editorHwnd = WaitForWindow((uint)appProc.Id, r => (r.Right - r.Left) >= 760 && (r.Right - r.Left) < 1200 && (r.Bottom - r.Top) >= 420 && (r.Bottom - r.Top) < 900, timeoutMs: 8000);
+            Assert.True(editorHwnd != IntPtr.Zero, "Editor window did not appear.");
+            SetForegroundWindow(editorHwnd);
+            Thread.Sleep(300);
+
+            // Add 1 Pin annotation so HasUnsavedWork == true
+            GetWindowRect(editorHwnd, out var er);
+            PressKey(VK_1);
+            Thread.Sleep(100);
+            ClickMouse(er.Left + 180, er.Top + 200);
+            Thread.Sleep(200);
+            TypeText("Keep me");
+            PressKey(VK_RETURN);
+            Thread.Sleep(200);
+
+            // 1) Alt+F4 -> press Enter on default button (Keep Editing) -> editor must remain open!
+            PressChord(VK_MENU, VK_F4);
+            var dlg1 = WaitForWindow((uint)appProc.Id, r => (r.Right - r.Left) > 150 && (r.Right - r.Left) < 600 && (r.Bottom - r.Top) < 300, timeoutMs: 5000);
+            Assert.True(dlg1 != IntPtr.Zero, "Discard confirmation dialog did not appear on Alt+F4.");
+            SetForegroundWindow(dlg1);
+            Thread.Sleep(150);
+            PressKey(VK_RETURN); // default = Keep Editing
+            Thread.Sleep(400);
+            Assert.True(IsWindow(editorHwnd) && IsWindowVisible(editorHwnd), "Editor should stay open after choosing Keep Editing.");
+            Assert.False(appProc.HasExited, "Process must stay alive after choosing Keep Editing.");
+
+            // 2) Alt+F4 again -> switch to Discard button (Tab + Enter) -> editor closes, process MUST stay alive!
+            SetForegroundWindow(editorHwnd);
+            Thread.Sleep(150);
+            PressChord(VK_MENU, VK_F4);
+            var dlg2 = WaitForWindow((uint)appProc.Id, r => (r.Right - r.Left) > 150 && (r.Right - r.Left) < 600 && (r.Bottom - r.Top) < 300, timeoutMs: 5000);
+            Assert.True(dlg2 != IntPtr.Zero, "Discard confirmation dialog did not appear on second Alt+F4.");
+            SetForegroundWindow(dlg2);
+            Thread.Sleep(150);
+            // Click the Discard button / press Tab+Enter (works on both MessageBox OK/Cancel and custom dialog)
+            PressKey(VK_TAB);
+            Thread.Sleep(100);
+            PressKey(VK_RETURN);
+            Thread.Sleep(700);
+
+            Assert.False(appProc.HasExited, "Pinpoint.exe crashed when discarding annotations!");
+            Assert.False(IsWindowVisible(editorHwnd), "Editor window should be closed after discarding.");
+
+            // 3) Verify hotkey Alt+Q still works afterwards!
+            PressChord(VK_MENU, VK_Q);
+            var overlay2 = WaitForWindow((uint)appProc.Id, r => (r.Right - r.Left) >= 600 && (r.Bottom - r.Top) >= 400, timeoutMs: 5000);
+            Assert.True(overlay2 != IntPtr.Zero, "Alt+Q stopped working after discarding annotations.");
+            PressKey(VK_ESCAPE);
+            Thread.Sleep(200);
+        }
+        finally
+        {
+            try
+            {
+                if (appProc is not null && !appProc.HasExited)
+                {
+                    appProc.Kill(entireProcessTree: true);
+                    appProc.WaitForExit(3000);
+                }
+            }
+            catch { }
+            try { Directory.Delete(tempRoot, recursive: true); } catch { }
+        }
+    }
 
     [Fact]
     public void RealAppSendInputFullCaptureAnnotateAndExportFlow()
