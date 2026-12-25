@@ -1,9 +1,9 @@
 using System.IO;
 using System.Windows;
-using System.Windows.Threading;
 using Pinpoint.App.Capture;
 using Pinpoint.App.Diagnostics;
 using Pinpoint.App.Editor;
+using Pinpoint.App.Shell;
 using Pinpoint.App.Themes;
 using Pinpoint.Core.Export;
 using Pinpoint.Core.Geometry;
@@ -14,9 +14,19 @@ namespace Pinpoint.App;
 
 public partial class App : Application
 {
+    private SingleInstanceManager? _singleInstance;
+    private AppCoordinator? _coordinator;
+
     protected override void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
+
+        var step6Dir = GetOptionValue(e.Args, "--screenshot-step6");
+        if (!string.IsNullOrWhiteSpace(step6Dir))
+        {
+            RunStep6Screenshots(step6Dir);
+            return;
+        }
 
         var editorDir = GetOptionValue(e.Args, "--screenshot-editor");
         if (!string.IsNullOrWhiteSpace(editorDir))
@@ -33,33 +43,45 @@ public partial class App : Application
         }
 
         var smokePath = GetOptionValue(e.Args, "--smoke-screenshot");
-        var window = new MainWindow();
-        MainWindow = window;
-        window.Show();
-
         if (!string.IsNullOrWhiteSpace(smokePath))
         {
-            window.Dispatcher.BeginInvoke(DispatcherPriority.Loaded, () =>
+            var window = new MainWindow();
+            window.Show();
+            if (window.Content is FrameworkElement content)
             {
-                try
-                {
-                    if (window.Content is FrameworkElement content)
-                    {
-                        ScreenshotHelper.SaveVisualPng(content, window.ActualWidth, window.ActualHeight, smokePath);
-                    }
-                    Shutdown(0);
-                }
-                catch (Exception ex)
-                {
-                    Console.Error.WriteLine(ex);
-                    Shutdown(1);
-                }
-            });
+                ScreenshotHelper.SaveVisualPng(content, window.ActualWidth, window.ActualHeight, smokePath);
+            }
+            window.Close();
+            Shutdown(0);
+            return;
         }
-        else
+
+        // Normal resident launch
+        var instanceId = GetOptionValue(e.Args, "--instance-id");
+        _singleInstance = new SingleInstanceManager(instanceId);
+        if (!_singleInstance.IsPrimaryInstance)
         {
-            window.Closed += (_, _) => Shutdown(0);
+            _singleInstance.SignalPrimaryToReopen();
+            _singleInstance.Dispose();
+            Shutdown(0);
+            return;
         }
+
+        _coordinator = new AppCoordinator();
+        _singleInstance.ReopenRequested += () => _coordinator.ShowSettings();
+        _coordinator.Start();
+
+        if (HasFlag(e.Args, "--open-settings"))
+        {
+            _coordinator.ShowSettings();
+        }
+    }
+
+    protected override void OnExit(ExitEventArgs e)
+    {
+        _coordinator?.Dispose();
+        _singleInstance?.Dispose();
+        base.OnExit(e);
     }
 
     private void RunSelectionScreenshots(string outputDir)
@@ -74,18 +96,13 @@ public partial class App : Application
                 var (backdrop, sampleWin) = SampleSceneFactory.BuildDesktopBackdrop(isEn, 1280, 800);
                 var monitor = new MonitorDescriptor(1, new RectD(0, 0, 1280, 800), 1.0);
                 using var display = new CapturedDisplay(monitor, backdrop);
-                var overlay = new SelectionOverlayWindow(display, [sampleWin])
-                {
-                    Width = 1280,
-                    Height = 800
-                };
+                var overlay = new SelectionOverlayWindow(display, [sampleWin]) { Width = 1280, Height = 800 };
                 overlay.SetPreviewHover(sampleWin, new Point(520, 420));
-                var suffix = isEn ? "en" : "zh";
                 ScreenshotHelper.SaveVisualPng(
                     (FrameworkElement)overlay.Content,
                     1280,
                     800,
-                    Path.Combine(outputDir, $"selection-{suffix}.png"));
+                    Path.Combine(outputDir, $"selection-{(isEn ? "en" : "zh")}.png"));
                 overlay.Close();
             }
             Shutdown(0);
@@ -162,20 +179,79 @@ public partial class App : Application
                                 OcrText = isEn ? "Appearance" : "外观"
                             }
                         ],
-                        redactions:
-                        [
-                            new RedactionRegion(new RectD(226, 304, 210, 22))
-                        ],
+                        redactions: [new RedactionRegion(new RectD(226, 304, 210, 22))],
                         globalNote: isEn ? "Keep dark contrast and current spacing" : "保持深色模式对比度与现有间距风格",
                         ocrStatus: isEn ? "Text found: 12" : "已识别 12 处文字");
 
-                    var name = $"editor-{(isEn ? "en" : "zh")}-{(isDark ? "dark" : "light")}.png";
                     ScreenshotHelper.SaveVisualPng(
                         (FrameworkElement)editor.Content,
                         1140,
                         600,
-                        Path.Combine(outputDir, name));
+                        Path.Combine(outputDir, $"editor-{(isEn ? "en" : "zh")}-{(isDark ? "dark" : "light")}.png"));
                     editor.Close();
+                }
+            }
+
+            try { Directory.Delete(tempRoot, recursive: true); } catch { }
+            Shutdown(0);
+        }
+        catch (Exception ex)
+        {
+            Console.Error.WriteLine(ex);
+            Shutdown(1);
+        }
+    }
+
+    private void RunStep6Screenshots(string outputDir)
+    {
+        try
+        {
+            Directory.CreateDirectory(outputDir);
+            var tempRoot = Path.Combine(Path.GetTempPath(), $"PinpointStep6-{Guid.NewGuid():N}");
+            var configStore = new PinpointConfigStore(Path.Combine(tempRoot, "config.json"));
+            configStore.Save(new PinpointConfig
+            {
+                CapturesDirectoryPath = Path.Combine(tempRoot, "captures"),
+                CaptureShortcut = HotKeyShortcut.DefaultCapture,
+                ShowTrayIcon = false // so hint text is visible and verified too!
+            });
+
+            var sampleEntries = new[]
+            {
+                new CaptureHistoryEntry { AppName = "Sample App", AnnotationCount = 3, CreatedAt = DateTimeOffset.Now.AddMinutes(-5) },
+                new CaptureHistoryEntry { AppName = "Code Editor", AnnotationCount = 1, CreatedAt = DateTimeOffset.Now.AddHours(-1) },
+                new CaptureHistoryEntry { AppName = "Browser", AnnotationCount = 0, CreatedAt = DateTimeOffset.Now.AddHours(-3) }
+            };
+
+            foreach (var lang in new[] { DisplayLanguage.Chinese, DisplayLanguage.English })
+            {
+                var isEn = lang == DisplayLanguage.English;
+                AppLocalization.Use(lang);
+
+                foreach (var isDark in new[] { false, true })
+                {
+                    ThemeManager.Apply(isDark);
+                    var suffix = $"{(isEn ? "en" : "zh")}-{(isDark ? "dark" : "light")}";
+
+                    var settings = new SettingsWindow(configStore)
+                    {
+                        OcrAvailabilityNoteProvider = () => isEn
+                            ? "System OCR ready (sample preview)."
+                            : "系统文字识别已就绪（示例预览）。"
+                    };
+                    var content = (FrameworkElement)settings.Content;
+                    content.Measure(new Size(540, double.PositiveInfinity));
+                    var h = Math.Max(480, Math.Ceiling(content.DesiredSize.Height));
+                    ScreenshotHelper.SaveVisualPng(content, 540, h, Path.Combine(outputDir, $"settings-{suffix}.png"));
+                    settings.Close();
+
+                    var trayCard = TrayIconController.BuildMenuPreviewCard(
+                        HotKeyShortcut.DefaultCapture,
+                        shortcutTaken: true,
+                        sampleEntries);
+                    trayCard.Measure(new Size(320, double.PositiveInfinity));
+                    var th = Math.Ceiling(trayCard.DesiredSize.Height);
+                    ScreenshotHelper.SaveVisualPng(trayCard, 320, th, Path.Combine(outputDir, $"tray-{suffix}.png"));
                 }
             }
 
@@ -200,4 +276,7 @@ public partial class App : Application
         }
         return null;
     }
+
+    private static bool HasFlag(string[] args, string flag)
+        => args.Any(a => string.Equals(a, flag, StringComparison.OrdinalIgnoreCase));
 }

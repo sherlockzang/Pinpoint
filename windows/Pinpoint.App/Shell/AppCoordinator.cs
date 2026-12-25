@@ -1,0 +1,248 @@
+using System.Diagnostics;
+using System.IO;
+using System.Windows;
+using System.Windows.Threading;
+using Microsoft.Win32;
+using Pinpoint.App.Capture;
+using Pinpoint.App.Editor;
+using Pinpoint.App.Rendering;
+using Pinpoint.App.Themes;
+using Pinpoint.Core.Color;
+using Pinpoint.Core.Export;
+using Pinpoint.Core.Geometry;
+using Pinpoint.Core.Models;
+using AppLocalization = Pinpoint.Core.Models.Localization;
+
+namespace Pinpoint.App.Shell;
+
+/// <summary>
+/// Single-process resident coordinator for Pinpoint on Windows.
+/// Owns the tray icon, global hotkey, selection overlay, editor window, and settings window.
+/// </summary>
+public sealed class AppCoordinator : IDisposable
+{
+    private readonly PinpointConfigStore _configStore = new();
+    private readonly GlobalHotKeyManager _hotKeyManager = new();
+    private readonly TrayIconController _trayController;
+    private readonly SelectionOverlayController _overlayController = new();
+
+    private AnnotationEditorWindow? _editorWindow;
+    private SettingsWindow? _settingsWindow;
+
+    /// <summary>Optional OCR handler wired in Step 7.</summary>
+    public Func<PixelBuffer, SizeD, Task<(List<OCRTextBlock> Blocks, string? UnavailableReason)>>? OcrHandler { get; set; }
+    /// <summary>Optional OCR availability note shown in Settings (wired in Step 7).</summary>
+    public Func<string?>? OcrAvailabilityNoteProvider { get; set; }
+
+    public AppCoordinator()
+    {
+        var config = _configStore.Load();
+        AppLocalization.Use(config.Language.Resolved());
+        ThemeManager.ApplySystemTheme();
+        SystemEvents.UserPreferenceChanged += OnUserPreferenceChanged;
+
+        _trayController = new TrayIconController(_configStore);
+        _trayController.StartCaptureRequested += StartCapture;
+        _trayController.ReopenEditRequested += ReopenSession;
+        _trayController.OpenCapturesDirectoryRequested += OpenCapturesDirectory;
+        _trayController.OpenSettingsRequested += ShowSettings;
+        _trayController.QuitRequested += Quit;
+    }
+
+    public void Start()
+    {
+        RegisterConfiguredHotKey();
+
+        // Schedule background cleanup 2 seconds after launch
+        var timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
+        timer.Tick += (_, _) =>
+        {
+            timer.Stop();
+            var config = _configStore.Load();
+            if (config.AutoCleanupPolicy != AutoCleanupPolicy.Never)
+            {
+                var capturesDir = config.ExpandedCapturesDirectoryPath;
+                var policy = config.AutoCleanupPolicy;
+                Task.Run(() => new CaptureStorage(capturesDir).CleanupOldCaptures(policy));
+            }
+        };
+        timer.Start();
+    }
+
+    private void RegisterConfiguredHotKey()
+    {
+        var config = _configStore.Load();
+        var ok = _hotKeyManager.Register(config.CaptureShortcut, StartCapture);
+        _trayController.IsShortcutRegistered = ok;
+        _trayController.UpdateIconVisibility();
+        _trayController.UpdateTooltip(config.CaptureShortcut);
+    }
+
+    public void StartCapture()
+    {
+        if (_overlayController.IsActive)
+        {
+            _overlayController.FocusActive();
+            return;
+        }
+        if (_editorWindow is not null)
+        {
+            _editorWindow.Activate();
+            return;
+        }
+
+        // Capture ALL monitors BEFORE creating/showing any overlay window so we never capture ourselves.
+        List<CapturedDisplay> displays;
+        try
+        {
+            displays = ScreenCaptureService.CaptureAllDisplays();
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(
+                L.Tr($"截图失败：{ex.Message}", $"Capture failed: {ex.Message}"),
+                "Pinpoint",
+                MessageBoxButton.OK,
+                MessageBoxImage.Warning);
+            return;
+        }
+
+        var ownPid = (uint)Environment.ProcessId;
+        var windowsInfo = WindowContextInspector.CaptureWindowSnapshots(ownPid);
+
+        _overlayController.Present(
+            displays,
+            windowsInfo,
+            onComplete: OpenEditorForSelection,
+            onCancel: () =>
+            {
+                GC.Collect(GC.MaxGeneration, GCCollectionMode.Optimized);
+            });
+    }
+
+    private void OpenEditorForSelection(SelectionResult result)
+    {
+        var config = _configStore.Load();
+        var storage = new CaptureStorage(config.ExpandedCapturesDirectoryPath);
+        var doc = new AnnotationDocument
+        {
+            Geometry = result.Geometry,
+            SourceContext = result.SourceContext,
+            BadgeTheme = config.BadgeTheme
+        };
+        ShowEditorWindow(result.CroppedPixels, doc, storage);
+    }
+
+    public void ReopenSession(Guid sessionId)
+    {
+        if (_editorWindow is not null)
+        {
+            _editorWindow.Activate();
+            return;
+        }
+        var config = _configStore.Load();
+        var storage = new CaptureStorage(config.ExpandedCapturesDirectoryPath);
+        var doc = storage.LoadDocumentState(sessionId);
+        if (doc is null || string.IsNullOrEmpty(doc.RawImagePath) || !File.Exists(doc.RawImagePath))
+        {
+            return;
+        }
+        try
+        {
+            var rawBytes = File.ReadAllBytes(doc.RawImagePath);
+            var pixels = AnnotationRenderer.DecodePng(rawBytes);
+            ShowEditorWindow(pixels, doc, storage);
+        }
+        catch { }
+    }
+
+    private void ShowEditorWindow(PixelBuffer pixels, AnnotationDocument doc, CaptureStorage storage)
+    {
+        var editor = new AnnotationEditorWindow(pixels, doc, _configStore, storage)
+        {
+            OcrHandler = OcrHandler
+        };
+        _editorWindow = editor;
+        editor.Finished += () =>
+        {
+            _editorWindow = null;
+        };
+        editor.Closed += (_, _) =>
+        {
+            if (ReferenceEquals(_editorWindow, editor))
+            {
+                _editorWindow = null;
+            }
+        };
+        editor.Show();
+        editor.Activate();
+        editor.BeginOcrIfEnabled();
+    }
+
+    public void ShowSettings()
+    {
+        if (_settingsWindow is not null)
+        {
+            _settingsWindow.RefreshFromStore();
+            if (_settingsWindow.WindowState == WindowState.Minimized)
+            {
+                _settingsWindow.WindowState = WindowState.Normal;
+            }
+            _settingsWindow.Activate();
+            return;
+        }
+
+        var win = new SettingsWindow(_configStore)
+        {
+            OcrAvailabilityNoteProvider = OcrAvailabilityNoteProvider
+        };
+        win.ConfigChanged += _ => RegisterConfiguredHotKey();
+        win.LanguageChanged += () =>
+        {
+            _trayController.RebuildMenu();
+            _trayController.UpdateIconVisibility();
+        };
+        win.QuitRequested += Quit;
+        win.Closed += (_, _) => _settingsWindow = null;
+        _settingsWindow = win;
+        win.Show();
+        win.Activate();
+    }
+
+    private void OpenCapturesDirectory()
+    {
+        var dir = _configStore.Load().ExpandedCapturesDirectoryPath;
+        Directory.CreateDirectory(dir);
+        try
+        {
+            Process.Start(new ProcessStartInfo { FileName = dir, UseShellExecute = true });
+        }
+        catch { }
+    }
+
+    private void OnUserPreferenceChanged(object sender, UserPreferenceChangedEventArgs e)
+    {
+        if (e.Category is UserPreferenceCategory.General or UserPreferenceCategory.VisualStyle)
+        {
+            Application.Current?.Dispatcher.BeginInvoke(() =>
+            {
+                ThemeManager.ApplySystemTheme();
+                _trayController.RefreshThemeIcon();
+            });
+        }
+    }
+
+    public void Quit()
+    {
+        Dispose();
+        Application.Current?.Shutdown(0);
+    }
+
+    public void Dispose()
+    {
+        SystemEvents.UserPreferenceChanged -= OnUserPreferenceChanged;
+        _overlayController.Dismiss();
+        _hotKeyManager.Dispose();
+        _trayController.Dispose();
+    }
+}

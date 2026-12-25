@@ -63,6 +63,8 @@ jobs:
           if ($p2.ExitCode -ne 0) { exit $p2.ExitCode }
           $p3 = Start-Process -FilePath $exe -ArgumentList "--screenshot-editor", "$PWD/screenshots" -Wait -PassThru
           if ($p3.ExitCode -ne 0) { exit $p3.ExitCode }
+          $p4 = Start-Process -FilePath $exe -ArgumentList "--screenshot-step6", "$PWD/screenshots" -Wait -PassThru
+          if ($p4.ExitCode -ne 0) { exit $p4.ExitCode }
           Get-ChildItem screenshots
 
       - name: Upload Pinpoint-win-x64.zip
