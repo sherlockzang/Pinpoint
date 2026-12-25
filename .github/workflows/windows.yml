@@ -1,0 +1,79 @@
+name: Windows Build & Test
+
+on:
+  push:
+    branches:
+      - feat/windows
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-test-package:
+    runs-on: windows-latest
+    timeout-minutes: 25
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 10
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Show environment
+        shell: pwsh
+        run: |
+          dotnet --info
+          Get-CimInstance Win32_OperatingSystem | Select-Object Caption, Version, BuildNumber
+
+      - name: Restore & Build
+        shell: pwsh
+        run: dotnet build windows/Pinpoint.sln -c Release
+
+      - name: Run unit tests
+        shell: pwsh
+        run: dotnet test windows/Pinpoint.sln -c Release --no-build --logger "trx;LogFileName=results.trx"
+
+      - name: Publish self-contained single-file
+        shell: pwsh
+        run: |
+          dotnet publish windows/Pinpoint.App/Pinpoint.App.csproj `
+            -c Release `
+            -r win-x64 `
+            --self-contained true `
+            -p:PublishSingleFile=true `
+            -p:IncludeNativeLibrariesForSelfExtract=true `
+            -p:PublishTrimmed=false `
+            -o publish/Pinpoint
+          New-Item -ItemType Directory -Force -Path dist-win | Out-Null
+          Compress-Archive -Path publish/Pinpoint/* -DestinationPath dist-win/Pinpoint-win-x64.zip -Force
+          Get-ChildItem dist-win
+
+      - name: Capture smoke screenshot
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path screenshots | Out-Null
+          $proc = Start-Process -FilePath (Resolve-Path publish/Pinpoint/Pinpoint.exe).Path `
+            -ArgumentList "--smoke-screenshot", "$PWD/screenshots/smoke.png" `
+            -Wait -PassThru
+          Write-Host "Smoke exit code: $($proc.ExitCode)"
+          if ($proc.ExitCode -ne 0) { exit $proc.ExitCode }
+          if (-not (Test-Path screenshots/smoke.png)) { throw "smoke.png was not created" }
+          Get-ChildItem screenshots
+
+      - name: Upload Pinpoint-win-x64.zip
+        uses: actions/upload-artifact@v4
+        with:
+          name: Pinpoint-win-x64
+          path: dist-win/Pinpoint-win-x64.zip
+          if-no-files-found: error
+
+      - name: Upload screenshots
+        uses: actions/upload-artifact@v4
+        with:
+          name: screenshots
+          path: screenshots/*.png
+          if-no-files-found: error

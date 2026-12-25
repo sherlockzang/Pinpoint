@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <LangVersion>latest</LangVersion>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>Assets\Pinpoint.ico</ApplicationIcon>
+    <PublishTrimmed>false</PublishTrimmed>
+    <AssemblyName>Pinpoint</AssemblyName>
+    <RootNamespace>Pinpoint.App</RootNamespace>
+    <Version>1.1.1</Version>
+    <Product>Pinpoint</Product>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Pinpoint.Core\Pinpoint.Core.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Resource Include="Assets\Pinpoint.ico" />
+  </ItemGroup>
+</Project>
