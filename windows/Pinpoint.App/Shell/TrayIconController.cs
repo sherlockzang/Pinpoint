@@ -23,10 +23,16 @@ public sealed class TrayIconController : IDisposable
     private readonly PinpointConfigStore _configStore;
     private readonly HwndSource _messageWindow;
     private readonly ContextMenu _menu = new();
+    private readonly Func<uint, NativeMethods.NOTIFYICONDATAW, bool> _shellNotifyIcon;
+    private readonly TimeSpan _retryInterval;
+    private readonly string? _storageBaseDirectory;
     private IntPtr _iconHandle;
     private bool _iconAdded;
 
     public bool IsShortcutRegistered { get; set; } = true;
+    internal IntPtr MessageWindowHandle => _messageWindow.Handle;
+    internal bool IsIconAdded => _iconAdded;
+    internal ContextMenu ContextMenu => _menu;
 
     public event Action? StartCaptureRequested;
     public event Action<Guid>? ReopenEditRequested;
@@ -34,9 +40,16 @@ public sealed class TrayIconController : IDisposable
     public event Action? OpenSettingsRequested;
     public event Action? QuitRequested;
 
-    public TrayIconController(PinpointConfigStore configStore)
+    public TrayIconController(
+        PinpointConfigStore configStore,
+        Func<uint, NativeMethods.NOTIFYICONDATAW, bool>? shellNotifyIcon = null,
+        TimeSpan? retryInterval = null,
+        string? storageBaseDirectory = null)
     {
         _configStore = configStore;
+        _shellNotifyIcon = shellNotifyIcon ?? DefaultShellNotifyIcon;
+        _retryInterval = retryInterval ?? TimeSpan.FromSeconds(3);
+        _storageBaseDirectory = storageBaseDirectory;
         var parameters = new HwndSourceParameters("PinpointTraySink")
         {
             Width = 0,
@@ -47,6 +60,9 @@ public sealed class TrayIconController : IDisposable
         _messageWindow.AddHook(WndProc);
         _menu.Opened += (_, _) => RebuildMenu();
     }
+
+    private static bool DefaultShellNotifyIcon(uint message, NativeMethods.NOTIFYICONDATAW data)
+        => NativeMethods.Shell_NotifyIconW(message, ref data);
 
     public void UpdateIconVisibility()
     {
@@ -73,7 +89,7 @@ public sealed class TrayIconController : IDisposable
         var config = _configStore.Load();
         var data = CreateNotifyData(config.CaptureShortcut);
         data.uFlags = NativeMethods.NIF_ICON | NativeMethods.NIF_TIP | NativeMethods.NIF_SHOWTIP;
-        NativeMethods.Shell_NotifyIconW(NativeMethods.NIM_MODIFY, ref data);
+        _shellNotifyIcon(NativeMethods.NIM_MODIFY, data);
     }
 
     public void UpdateTooltip(HotKeyShortcut shortcut)
@@ -81,7 +97,7 @@ public sealed class TrayIconController : IDisposable
         if (!_iconAdded) return;
         var data = CreateNotifyData(shortcut);
         data.uFlags = NativeMethods.NIF_TIP | NativeMethods.NIF_SHOWTIP;
-        NativeMethods.Shell_NotifyIconW(NativeMethods.NIM_MODIFY, ref data);
+        _shellNotifyIcon(NativeMethods.NIM_MODIFY, data);
     }
 
     private void AddIcon(PinpointConfig config)
@@ -90,10 +106,10 @@ public sealed class TrayIconController : IDisposable
         var data = CreateNotifyData(config.CaptureShortcut);
         data.uFlags = NativeMethods.NIF_MESSAGE | NativeMethods.NIF_ICON | NativeMethods.NIF_TIP | NativeMethods.NIF_SHOWTIP;
         data.uCallbackMessage = CallbackMessage;
-        if (NativeMethods.Shell_NotifyIconW(NativeMethods.NIM_ADD, ref data))
+        if (_shellNotifyIcon(NativeMethods.NIM_ADD, data))
         {
             data.uTimeoutOrVersion = NativeMethods.NOTIFYICON_VERSION_4;
-            NativeMethods.Shell_NotifyIconW(NativeMethods.NIM_SETVERSION, ref data);
+            _shellNotifyIcon(NativeMethods.NIM_SETVERSION, data);
             _iconAdded = true;
         }
     }
@@ -107,7 +123,7 @@ public sealed class TrayIconController : IDisposable
             hWnd = _messageWindow.Handle,
             uID = TrayIconId
         };
-        NativeMethods.Shell_NotifyIconW(NativeMethods.NIM_DELETE, ref data);
+        _shellNotifyIcon(NativeMethods.NIM_DELETE, data);
         _iconAdded = false;
     }
 
@@ -172,7 +188,7 @@ public sealed class TrayIconController : IDisposable
         _menu.SetResourceReference(Control.BorderBrushProperty, "CardBorderBrush");
 
         var config = _configStore.Load();
-        var storage = new CaptureStorage(config.ExpandedCapturesDirectoryPath);
+        var storage = new CaptureStorage(config.ExpandedCapturesDirectoryPath, _storageBaseDirectory);
 
         // Header
         _menu.Items.Add(MakeHeader("Pinpoint"));
