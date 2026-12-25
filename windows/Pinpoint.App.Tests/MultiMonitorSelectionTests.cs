@@ -23,36 +23,36 @@ public class MultiMonitorSelectionTests
     }
 
     [Fact]
-    public void LeavingFirstMonitorClearsCrosshairAndLoupeWhenNotDragging()
+    public void LeavingFirstMonitorClearsCrosshairAndLoupeWhenNotDraggingButKeepsWhileDragging()
     {
         WpfTestHost.RunOnSta(() =>
         {
             var d1 = MakeSolidDisplay(1, 0, 255, 0, 0);
-            var d2 = MakeSolidDisplay(2, 400, 0, 0, 255);
             var w1 = new SelectionOverlayWindow(d1, []);
-            var w2 = new SelectionOverlayWindow(d2, []);
             try
             {
                 w1.Show();
-                w2.Show();
                 w1.UpdateCursorAt(new Point(100, 100));
+                Assert.True(w1.IsCrosshairVisible);
+                Assert.True(w1.IsLoupeVisible);
 
-                var vLine1 = (UIElement)w1.FindName("VerticalLine")!;
-                var loupe1 = (UIElement)w1.FindName("LoupeCard")!;
-                Assert.Equal(Visibility.Visible, vLine1.Visibility);
-                Assert.Equal(Visibility.Visible, loupe1.Visibility);
-
-                // Raise real MouseLeave on window 1 and MouseEnter on window 2
+                // Not dragging -> clears crosshair & loupe
                 w1.RaiseEvent(new MouseEventArgs(Mouse.PrimaryDevice, Environment.TickCount) { RoutedEvent = UIElement.MouseLeaveEvent });
-                Assert.Equal(Visibility.Collapsed, vLine1.Visibility);
-                Assert.Equal(Visibility.Collapsed, loupe1.Visibility);
+                Assert.False(w1.IsCrosshairVisible);
+                Assert.False(w1.IsLoupeVisible);
+
+                // Dragging -> MUST NOT clear crosshair & loupe
+                w1.BeginDragForTest(new Point(50, 50));
+                Assert.True(w1.IsCrosshairVisible);
+                Assert.True(w1.IsLoupeVisible);
+                w1.RaiseEvent(new MouseEventArgs(Mouse.PrimaryDevice, Environment.TickCount) { RoutedEvent = UIElement.MouseLeaveEvent });
+                Assert.True(w1.IsCrosshairVisible);
+                Assert.True(w1.IsLoupeVisible);
             }
             finally
             {
                 w1.Close();
-                w2.Close();
                 d1.Dispose();
-                d2.Dispose();
             }
         });
     }
@@ -64,29 +64,50 @@ public class MultiMonitorSelectionTests
         {
             var d1 = MakeSolidDisplay(1, 0, 255, 0, 0);   // #FF0000
             var d2 = MakeSolidDisplay(2, 400, 0, 0, 255); // #0000FF
-            var w1 = new SelectionOverlayWindow(d1, []);
-            var w2 = new SelectionOverlayWindow(d2, []);
-            SelectionOverlayWindow? lastFocused = null;
+            var controller = new SelectionOverlayController();
+            SelectionResult? captured = null;
             try
             {
-                w1.Show();
-                w2.Show();
-                w1.Activated += (_, _) => lastFocused = w1;
-                w2.Activated += (_, _) => lastFocused = w2;
+                controller.Present([d1, d2], [], r => captured = r, () => { });
+                var w1 = controller.ActiveOverlay;
+                SelectionOverlayWindow? lastActivated = null;
+                w1!.ActivatedByMouse += w => lastActivated = w;
 
-                w1.UpdateCursorAt(new Point(80, 80));
-                w1.RaiseEvent(new MouseEventArgs(Mouse.PrimaryDevice, Environment.TickCount) { RoutedEvent = UIElement.MouseLeaveEvent });
+                // Simulate finding second overlay via Application.Current.Windows
+                var w2 = Application.Current.Windows.OfType<SelectionOverlayWindow>()
+                    .First(w => w.Display.DisplayId == 2);
+                var w1Ref = Application.Current.Windows.OfType<SelectionOverlayWindow>()
+                    .First(w => w.Display.DisplayId == 1);
+                w2.ActivatedByMouse += w => lastActivated = w;
+
+                w1Ref.UpdateCursorAt(new Point(80, 80));
+                w1Ref.RaiseEvent(new MouseEventArgs(Mouse.PrimaryDevice, Environment.TickCount) { RoutedEvent = UIElement.MouseLeaveEvent });
                 w2.RaiseEvent(new MouseEventArgs(Mouse.PrimaryDevice, Environment.TickCount) { RoutedEvent = UIElement.MouseEnterEvent });
+                w2.UpdateCursorAt(new Point(120, 120));
 
-                // On the current code, OnMouseEnter is not overridden so w2 is never focused/activated.
-                Assert.Same(w2, lastFocused);
+                Assert.Same(w2, lastActivated);
+                Assert.Same(w2, controller.ActiveOverlay);
+                Assert.False(w1Ref.IsCrosshairVisible);
+                Assert.Equal("#0000FF", controller.ActiveOverlay!.CurrentSampledColor.Hex);
+
+                // Press Enter on the active overlay -> must capture Display 2 (#0000FF)
+                var enterEvt = new KeyEventArgs(
+                    Keyboard.PrimaryDevice,
+                    PresentationSource.FromVisual(controller.ActiveOverlay)!,
+                    Environment.TickCount,
+                    Key.Enter)
+                {
+                    RoutedEvent = UIElement.PreviewKeyDownEvent
+                };
+                controller.ActiveOverlay.RaiseEvent(enterEvt);
+
+                Assert.NotNull(captured);
+                var center = ColorSampler.SampleSrgb(captured!.CroppedPixels, 100, 100);
+                Assert.Equal("#0000FF", center?.Hex);
             }
             finally
             {
-                w1.Close();
-                w2.Close();
-                d1.Dispose();
-                d2.Dispose();
+                controller.Dismiss();
             }
         });
     }

@@ -22,6 +22,7 @@ public sealed class SelectionOverlayController
     private bool _finished;
 
     public bool IsActive => _windows.Count > 0;
+    internal SelectionOverlayWindow? ActiveOverlay { get; private set; }
 
     public void Present(
         List<CapturedDisplay> displays,
@@ -39,6 +40,7 @@ public sealed class SelectionOverlayController
             var window = new SelectionOverlayWindow(display, windowsInfo);
             window.SelectionFinished += (rect, picked) => CompleteSelection(display, rect, picked, windowsInfo);
             window.Cancelled += Cancel;
+            window.ActivatedByMouse += activated => ActiveOverlay = activated;
             window.Show();
             _windows.Add(window);
         }
@@ -52,6 +54,7 @@ public sealed class SelectionOverlayController
 
         if (active is not null)
         {
+            ActiveOverlay = active;
             active.ForceFocus();
             var local = CoordinateMapper.GlobalPhysicalPointToMonitorLogical(cursorPhys, active.Display.Monitor);
             active.UpdateCursorAt(new System.Windows.Point(local.X, local.Y));
@@ -70,6 +73,7 @@ public sealed class SelectionOverlayController
             try { window.Close(); } catch { }
         }
         _windows.Clear();
+        ActiveOverlay = null;
 
         foreach (var display in _displays)
         {

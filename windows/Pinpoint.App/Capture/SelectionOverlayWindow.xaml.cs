@@ -35,8 +35,19 @@ public partial class SelectionOverlayWindow : Window
 
     public event Action<RectD, WindowInfoSnapshot?>? SelectionFinished;
     public event Action? Cancelled;
+    public event Action<SelectionOverlayWindow>? ActivatedByMouse;
 
     public CapturedDisplay Display => _display;
+    internal bool IsCrosshairVisible => VerticalLine.Visibility == Visibility.Visible || HorizontalLine.Visibility == Visibility.Visible;
+    internal bool IsLoupeVisible => LoupeCard.Visibility == Visibility.Visible;
+    internal SRGBColor CurrentSampledColor => _sampledColor;
+    internal void BeginDragForTest(Point point)
+    {
+        var p = ClampPoint(point);
+        _dragStart = p;
+        _dragCurrent = p;
+        UpdateCursorAt(p);
+    }
 
     public SelectionOverlayWindow(CapturedDisplay display, IReadOnlyList<WindowInfoSnapshot> windowsInfo)
     {
@@ -180,6 +191,31 @@ public partial class SelectionOverlayWindow : Window
             e.Handled = true;
             Cancelled?.Invoke();
         }
+    }
+
+    protected override void OnMouseEnter(MouseEventArgs e)
+    {
+        base.OnMouseEnter(e);
+        if (_isClosing)
+        {
+            return;
+        }
+        ForceFocus();
+        ActivatedByMouse?.Invoke(this);
+        var p = ClampPoint(e.GetPosition(RootGrid));
+        UpdateCursorAt(p);
+    }
+
+    protected override void OnMouseLeave(MouseEventArgs e)
+    {
+        base.OnMouseLeave(e);
+        if (_isClosing || _dragStart is not null)
+        {
+            return;
+        }
+        _cursorPoint = null;
+        _hovered = null;
+        RefreshOverlay();
     }
 
     protected override void OnMouseMove(MouseEventArgs e)
