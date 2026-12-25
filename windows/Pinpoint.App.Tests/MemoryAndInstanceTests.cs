@@ -48,6 +48,7 @@ public class MemoryAndInstanceTests
                 // Warm up & establish baseline at cycle 5, then verify cycle 30 does not climb unboundedly.
                 long baselineManaged = 0;
                 long baselinePrivate = 0;
+                var editors = new List<WeakReference>();
 
                 for (var i = 0; i < 30; i++)
                 {
@@ -89,6 +90,7 @@ public class MemoryAndInstanceTests
                     {
                         ConfirmDiscardPrompt = _ => true
                     };
+                    editors.Add(new WeakReference(editor));
                     editor.Show();
                     editor.AddAnnotationForTest(new AnnotationItem
                     {
@@ -118,6 +120,9 @@ public class MemoryAndInstanceTests
                 var managedDeltaMb = (finalManaged - baselineManaged) / (1024.0 * 1024.0);
                 var privateDeltaMb = (finalPrivate - baselinePrivate) / (1024.0 * 1024.0);
 
+                // The crops are small, so a leaked editor would hide below the limits. Count them too.
+                var aliveEditors = editors.Count(e => e.IsAlive);
+                Assert.True(aliveEditors <= 2, $"{aliveEditors} of 30 closed editors are still in memory.");
                 Assert.True(managedDeltaMb < 40.0, $"Managed memory grew by {managedDeltaMb:F1} MB across 25 full cycles.");
                 Assert.True(privateDeltaMb < 128.0, $"Private memory grew by {privateDeltaMb:F1} MB across 25 full cycles.");
             }

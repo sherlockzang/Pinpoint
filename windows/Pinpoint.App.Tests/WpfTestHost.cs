@@ -90,4 +90,14 @@ internal static class WpfTestHost
             Thread.Sleep(10);
         }
     }
+
+    /// <summary>Pumps until the condition holds or the timeout passes.</summary>
+    public static void PumpUntil(Func<bool> condition, int timeoutMs)
+    {
+        var end = DateTime.UtcNow.AddMilliseconds(timeoutMs);
+        while (!condition() && DateTime.UtcNow < end)
+        {
+            PumpDispatcher(50);
+        }
+    }
 }
