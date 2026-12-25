@@ -119,6 +119,9 @@ public sealed class TrayIconController : IDisposable
     private void AddIcon(PinpointConfig config)
     {
         ReplaceIconHandle();
+        // The shell refuses to add an icon it already has. That happens when TaskbarCreated is broadcast for a
+        // display scale change, or when an earlier add timed out but went through. Start clean every time.
+        DeleteShellIcon();
         var data = CreateNotifyData(config.CaptureShortcut);
         data.uFlags = NativeMethods.NIF_MESSAGE | NativeMethods.NIF_ICON | NativeMethods.NIF_TIP | NativeMethods.NIF_SHOWTIP;
         data.uCallbackMessage = CallbackMessage;
@@ -176,6 +179,12 @@ public sealed class TrayIconController : IDisposable
     {
         StopRetryTimer();
         if (!_iconAdded) return;
+        DeleteShellIcon();
+        _iconAdded = false;
+    }
+
+    private void DeleteShellIcon()
+    {
         var data = new NativeMethods.NOTIFYICONDATAW
         {
             cbSize = (uint)Marshal.SizeOf<NativeMethods.NOTIFYICONDATAW>(),
@@ -183,7 +192,6 @@ public sealed class TrayIconController : IDisposable
             uID = TrayIconId
         };
         _shellNotifyIcon(NativeMethods.NIM_DELETE, data);
-        _iconAdded = false;
     }
 
     private void ReplaceIconHandle()

@@ -102,7 +102,7 @@ public sealed class AppCoordinator : IDisposable
         }
         if (_editorWindow is not null)
         {
-            _editorWindow.Activate();
+            _editorWindow.BringToFront();
             return;
         }
 
@@ -129,10 +129,24 @@ public sealed class AppCoordinator : IDisposable
             displays,
             windowsInfo,
             onComplete: OpenEditorForSelection,
-            onCancel: () =>
+            onCancel: ReleaseScreenshotMemory);
+    }
+
+    /// <summary>
+    /// Screenshots are tens of megabytes. The app then idles in the tray, where nothing else would trigger a
+    /// collection, so give the memory back once the closed windows have been torn down.
+    /// </summary>
+    private static void ReleaseScreenshotMemory()
+    {
+        Application.Current?.Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, () =>
+        {
+            Task.Run(() =>
             {
-                GC.Collect(GC.MaxGeneration, GCCollectionMode.Optimized);
+                GC.Collect(GC.MaxGeneration, GCCollectionMode.Aggressive, blocking: true, compacting: true);
+                GC.WaitForPendingFinalizers();
+                GC.Collect(GC.MaxGeneration, GCCollectionMode.Aggressive, blocking: true, compacting: true);
             });
+        });
     }
 
     private void OpenEditorForSelection(SelectionResult result)
@@ -152,7 +166,7 @@ public sealed class AppCoordinator : IDisposable
     {
         if (_editorWindow is not null)
         {
-            _editorWindow.Activate();
+            _editorWindow.BringToFront();
             return;
         }
         var config = _configStore.Load();
@@ -206,6 +220,11 @@ public sealed class AppCoordinator : IDisposable
             {
                 _editorWindow = null;
             }
+            if (_settingsWindow is not null)
+            {
+                _settingsWindow.Topmost = false;
+            }
+            ReleaseScreenshotMemory();
         };
         editor.Show();
         editor.Activate();
@@ -217,6 +236,7 @@ public sealed class AppCoordinator : IDisposable
         if (_settingsWindow is not null)
         {
             _settingsWindow.RefreshFromStore();
+            _settingsWindow.Topmost = _editorWindow is not null;
             if (_settingsWindow.WindowState == WindowState.Minimized)
             {
                 _settingsWindow.WindowState = WindowState.Normal;
@@ -232,7 +252,9 @@ public sealed class AppCoordinator : IDisposable
 
         var win = new SettingsWindow(_configStore)
         {
-            OcrAvailabilityNoteProvider = OcrAvailabilityNoteProvider
+            OcrAvailabilityNoteProvider = OcrAvailabilityNoteProvider,
+            // The editor is always on top, so Settings would open behind it.
+            Topmost = _editorWindow is not null
         };
         win.RefreshFromStore();
         win.ConfigChanged += _ => RegisterConfiguredHotKey();
@@ -292,7 +314,7 @@ public sealed class AppCoordinator : IDisposable
     {
         if (_editorWindow is { HasUnsavedWork: true } editor)
         {
-            editor.Activate();
+            editor.BringToFront();
             editor.RequestCloseWithConfirmation();
         }
     }
@@ -301,7 +323,7 @@ public sealed class AppCoordinator : IDisposable
     {
         if (_editorWindow is { HasUnsavedWork: true } editor)
         {
-            editor.Activate();
+            editor.BringToFront();
             if (!editor.RequestCloseWithConfirmation())
             {
                 return false;

@@ -31,16 +31,16 @@
 | Mac Swift 文件 | Windows C# 文件 | 状态 | 说明 |
 | --- | --- | --- | --- |
 | `main.swift` | `Pinpoint.App/App.xaml` + `App.xaml.cs` | 已移植 | 单常驻进程入口，支持 `--capture-gallery`、`--instance-id`、`--open-settings`；已删除早期留下的 `MainWindow` 与旧截图参数；监听 `SessionEnding` 并设置 `DispatcherUnhandledException` 兜底。 |
-| `AppDelegate.swift` | `Pinpoint.App/Shell/AppCoordinator.cs` | 已移植 | 单进程内协调托盘、热键、选区、编辑器、设置及启动后 2 秒自动清理；退出前询问批注窗口（`TryQuit`），重新打开失败按 Mac 文案弹窗提示，打开截图目录捕获异常，显示设置时调用 `SetForegroundWindow`。 |
+| `AppDelegate.swift` | `Pinpoint.App/Shell/AppCoordinator.cs` | 已移植 | 单进程内协调托盘、热键、选区、编辑器、设置及启动后 2 秒自动清理；退出前询问批注窗口（`TryQuit`），重新打开失败按 Mac 文案弹窗提示，打开截图目录捕获异常，显示设置时调用 `SetForegroundWindow`；批注窗口开着时设置窗口临时置顶，避免被它挡住；批注窗口关闭或取消截图后主动回收内存。 |
 | `CaptureSessionDelegate.swift` | `Pinpoint.App/Shell/AppCoordinator.cs` | 已移植 | Windows 单进程架构无需独立截图子进程；保留 `applicationShouldTerminate` 与 `reopenExistingSession` 行为。 |
 | `SettingsProcessDelegate.swift` | `Pinpoint.App/Shell/AppCoordinator.cs` | 已移植 | Windows 单进程架构无需独立设置子进程。 |
 | `ProcessMenuSetup.swift` | 不适用 | 未移植 | macOS 应用主菜单栏（Windows 无全局菜单栏）。 |
-| `MenuBarController.swift` | `Pinpoint.App/Shell/TrayIconController.cs` + `App.xaml` | 已移植 | 基于 Win32 `Shell_NotifyIconW` + WPF `ContextMenu`，监听 `TaskbarCreated` 重建图标，`NIM_ADD` 失败时定时重试，转义动态标题中的 `_`；在 `App.xaml` 补齐 `ContextMenu`/`MenuItem`/`Separator` 浅深色样式（含子菜单、悬停与禁用状态）。已删除模拟卡片 `BuildMenuPreviewCard`，CI 中英文浅深色截图均为真实 `ContextMenu` 展开最近截图子菜单的屏幕截取。 |
+| `MenuBarController.swift` | `Pinpoint.App/Shell/TrayIconController.cs` + `App.xaml` | 已移植 | 基于 Win32 `Shell_NotifyIconW` + WPF `ContextMenu`，监听 `TaskbarCreated` 重建图标（主屏缩放变化时系统也会广播这条消息，图标其实还在，所以每次添加前先 `NIM_DELETE`），`NIM_ADD` 失败时定时重试，转义动态标题中的 `_`；在 `App.xaml` 补齐 `ContextMenu`/`MenuItem`/`Separator` 浅深色样式（含子菜单、悬停与禁用状态）。已删除模拟卡片 `BuildMenuPreviewCard`，CI 中英文浅深色截图均为真实 `ContextMenu` 展开最近截图子菜单的屏幕截取。 |
 | `StatusGlyph.swift` | `Pinpoint.App/Shell/StatusGlyph.cs` | 已移植 | 代码矢量绘制取景框+图钉图标，随系统任务栏浅深色切换黑白前景色。 |
 | `HotKeyManager.swift` | `Pinpoint.App/Shell/GlobalHotKeyManager.cs` | 已移植 | `RegisterHotKey` + `MOD_NOREPEAT`，通过隐藏 `HwndSource` 接收 `WM_HOTKEY`。 |
 | `LoginItemManager.swift` | `Pinpoint.App/Shell/StartupManager.cs` | 已移植 | 读写 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`。 |
 | `SelectionOverlayController.swift` | `Pinpoint.App/Capture/SelectionOverlayController.cs` + `SelectionOverlayWindow.xaml(.cs)` | 已移植 | 每显示器独立无边框窗口，`SetWindowPos` 物理像素定位；补齐 `MouseEnter` 切焦点与 `MouseLeave` 清除十字线/放大镜（拖动时不清除）；选区激活期间挂载 `WH_KEYBOARD_LL` 低级键盘钩子拦截 `Alt+Esc`（松开与未松开 `Alt` 时均按一次 `Esc` 立即关闭）；仅设 `SetIsInputMethodEnabled(false)`，已去掉 `PreferredImeState = Off`。 |
-| `AnnotationEditorController.swift` | `Pinpoint.App/Editor/AnnotationEditorWindow.xaml(.cs)` + `ConfirmDiscardDialog.xaml(.cs)` | 已移植 | `Topmost="True"`（与 Mac `.floating` 对齐），自定义放弃确认框（按钮为「继续编辑」默认 / 「放弃」）；`OnWindowClosing` 同步决定 `e.Cancel` 不再重入调用 `Close()`；`ExportForDragging` 捕获异常并提示保存失败，保留窗口与批注。 |
+| `AnnotationEditorController.swift` | `Pinpoint.App/Editor/AnnotationEditorWindow.xaml(.cs)` + `ConfirmDiscardDialog.xaml(.cs)` | 已移植 | `Topmost="True"`（与 Mac `.floating` 对齐），自定义放弃确认框（按钮为「继续编辑」默认 / 「放弃」）；`OnWindowClosing` 同步决定 `e.Cancel` 不再重入调用 `Close()`；确认框开着时再次要求退出或注销，只把确认框提到前面（对应 Mac 版的 `attachedSheet == nil`）；`ExportForDragging` 捕获异常并提示保存失败，保留窗口与批注。 |
 | `AnnotationCanvasView.swift` | `Pinpoint.App/Editor/AnnotationCanvasControl.cs` | 已移植 | 仅设 `SetIsInputMethodEnabled(false)`（已去掉 `PreferredImeState = Off`）、`1`–`4` 切工具、`Ctrl`+滚轮缩放、放大后滚轮与 `Shift`+滚轮平移、`WM_MOUSEHWHEEL` 横向滚轮支持。 |
 | `AnnotationSidebarView.swift` | `Pinpoint.App/Editor/AnnotationSidebarControl.xaml(.cs)` | 已移植 | 编号卡片、可自动增高输入框、坐标（`px`）、色值与附近文字。 |
 | `GrowingTextField.swift` | `Pinpoint.App/Editor/GrowingTextBox.cs` | 已移植 | 保持 IME 开启，忽略 `Key.ImeProcessed`，普通 `Enter`/`Esc` 结束输入回到画布。 |

@@ -32,6 +32,8 @@ public partial class AnnotationEditorWindow : Window
     private DispatcherTimer? _statusTimer;
     private bool _allowCloseWithoutPrompt;
     private bool _didClose;
+    private bool _isAskingToDiscard;
+    private ConfirmDiscardDialog? _discardDialog;
     private bool _isExporting;
     private string? _savedFilePath;
     private bool _hasExported;
@@ -742,7 +744,9 @@ public partial class AnnotationEditorWindow : Window
         {
             return true;
         }
-        if (_isExporting)
+        // The tray menu and sign-out can ask again while the dialog is open. WPF throws if Close() is
+        // called on a window that is already closing, so the dialog on screen keeps the decision.
+        if (_isExporting || _isAskingToDiscard)
         {
             return false;
         }
@@ -750,10 +754,31 @@ public partial class AnnotationEditorWindow : Window
         return _didClose;
     }
 
+    /// <summary>Activates the editor, or the discard dialog when it is waiting for an answer.</summary>
+    public void BringToFront()
+    {
+        if (_discardDialog is not null)
+        {
+            _discardDialog.Activate();
+        }
+        else
+        {
+            Activate();
+        }
+    }
+
     private static bool ShowDefaultDiscardDialog(AnnotationEditorWindow owner)
     {
         var dialog = new ConfirmDiscardDialog { Owner = owner };
-        return dialog.ShowDialog() == true;
+        owner._discardDialog = dialog;
+        try
+        {
+            return dialog.ShowDialog() == true;
+        }
+        finally
+        {
+            owner._discardDialog = null;
+        }
     }
 
     private void OnWindowClosing(object? sender, CancelEventArgs e)
@@ -773,7 +798,16 @@ public partial class AnnotationEditorWindow : Window
         }
 
         // Ask synchronously inside Closing and NEVER call Close() re-entrantly.
-        var discard = (ConfirmDiscardPrompt ?? ShowDefaultDiscardDialog)(this);
+        bool discard;
+        _isAskingToDiscard = true;
+        try
+        {
+            discard = (ConfirmDiscardPrompt ?? ShowDefaultDiscardDialog)(this);
+        }
+        finally
+        {
+            _isAskingToDiscard = false;
+        }
         if (discard)
         {
             _allowCloseWithoutPrompt = true;

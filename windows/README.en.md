@@ -13,6 +13,7 @@ Fully offline: no network requests, no auto-updater, no telemetry, and no crash 
 
 1. Download `Pinpoint-win-x64.zip` from GitHub Actions build artifacts.
 2. Extract it to any folder and run `Pinpoint.exe`.
+   The app is not code-signed, so Windows may show "Windows protected your PC" the first time. Click **More info**, then **Run anyway**. Computers managed by a school or company may not offer that option.
 3. Press `Alt+Q` to start capturing (customizable in Settings).
 4. Press `Ctrl+Enter` (or click **Copy for AI**) to save the annotated PNG and copy Markdown instructions to the clipboard.
 
