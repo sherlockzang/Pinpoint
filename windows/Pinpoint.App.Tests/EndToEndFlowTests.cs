@@ -154,6 +154,24 @@ public class EndToEndFlowTests
                 var stripeImg = BitmapSource.Create(200, 120, 96, 96, PixelFormats.Bgra32, null, stripeBuf.Pixels, stripeBuf.Stride);
                 stripeImg.Freeze();
 
+                var stripeControl = new Image
+                {
+                    Source = stripeImg,
+                    Width = 200,
+                    Height = 120
+                };
+                Canvas.SetLeft(stripeControl, 100.0);
+                Canvas.SetTop(stripeControl, 120.0);
+
+                var canvas = new Canvas();
+                canvas.Children.Add(new Border
+                {
+                    Width = 560,
+                    Height = 60,
+                    Background = new SolidColorBrush(Color.FromRgb(59, 130, 246))
+                });
+                canvas.Children.Add(stripeControl);
+
                 backdropWindow = new Window
                 {
                     Title = "Pinpoint E2E Target",
@@ -164,26 +182,7 @@ public class EndToEndFlowTests
                     Height = 400,
                     Background = new SolidColorBrush(Color.FromRgb(245, 246, 248)),
                     Topmost = false,
-                    Content = new Canvas
-                    {
-                        Children =
-                        {
-                            new Border
-                            {
-                                Width = 560,
-                                Height = 60,
-                                Background = new SolidColorBrush(Color.FromRgb(59, 130, 246))
-                            },
-                            new Image
-                            {
-                                Source = stripeImg,
-                                Width = 200,
-                                Height = 120,
-                                [Canvas.LeftProperty] = 100.0,
-                                [Canvas.TopProperty] = 120.0
-                            }
-                        }
-                    }
+                    Content = canvas
                 };
                 backdropWindow.Show();
                 PumpEvents(400);
