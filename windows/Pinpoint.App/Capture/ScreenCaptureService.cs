@@ -63,6 +63,7 @@ public sealed class CapturedDisplay : IDisposable
 
 public static class ScreenCaptureService
 {
+    internal static Func<IntPtr, int, int, int, int, IntPtr, int, int, int, bool> BitBltFunc = NativeMethods.BitBlt;
     public static List<MonitorDescriptor> EnumerateMonitors()
     {
         var list = new List<MonitorDescriptor>();
@@ -174,7 +175,7 @@ public static class ScreenCaptureService
             }
 
             oldObj = NativeMethods.SelectObject(memDc, dib);
-            NativeMethods.BitBlt(memDc, 0, 0, width, height, screenDc, x, y, NativeMethods.SRCCOPY | NativeMethods.CAPTUREBLT);
+            BitBltFunc(memDc, 0, 0, width, height, screenDc, x, y, NativeMethods.SRCCOPY | NativeMethods.CAPTUREBLT);
 
             var byteCount = width * height * 4;
             var raw = new byte[byteCount];

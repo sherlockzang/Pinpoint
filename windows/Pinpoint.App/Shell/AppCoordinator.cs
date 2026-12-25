@@ -33,6 +33,8 @@ public sealed class AppCoordinator : IDisposable
     public bool HasUnsavedEditorWork => _editorWindow?.HasUnsavedWork == true;
     public bool IsDisposed => _disposed;
     public Action? ShutdownAction { get; set; }
+    public Action<string, string>? ReopenFailureNotifier { get; set; }
+    public Action<string, string>? ErrorNotifier { get; set; }
 
     internal void AttachEditorForTest(AnnotationEditorWindow editor) => _editorWindow = editor;
     internal SettingsWindow? CurrentSettingsWindowForTest => _settingsWindow;

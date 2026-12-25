@@ -45,6 +45,8 @@ public partial class AnnotationEditorWindow : Window
     public Func<PixelBuffer, SizeD, Task<(List<OCRTextBlock> Blocks, string? UnavailableReason)>>? OcrHandler { get; set; }
     /// <summary>Prompts user whether to discard unsaved annotations; returns true to discard, false to keep editing.</summary>
     public Func<AnnotationEditorWindow, bool>? ConfirmDiscardPrompt { get; set; }
+    /// <summary>Optional hook for save failure notification (defaults to MessageBox.Show).</summary>
+    public Action<string>? SaveFailureNotifier { get; set; }
 
     public event Action? Finished;
 

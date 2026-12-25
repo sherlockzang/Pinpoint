@@ -22,6 +22,7 @@ public partial class SettingsWindow : Window
     private bool _isRecordingShortcut;
 
     public Func<string?>? OcrAvailabilityNoteProvider { get; set; }
+    public Action<string>? ErrorNotifier { get; set; }
     public event Action<PinpointConfig>? ConfigChanged;
     public event Action? LanguageChanged;
     public event Action? QuitRequested;
