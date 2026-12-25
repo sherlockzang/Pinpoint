@@ -119,6 +119,107 @@ public class EndToEndFlowTests
     }
 
     [Fact]
+    public void AltQThenEscWhileHoldingAltClosesOverlayImmediately()
+    {
+        RunAltQEscTest(holdAltDuringEsc: true);
+    }
+
+    [Fact]
+    public void AltQReleaseAltThenSingleEscClosesOverlayImmediately()
+    {
+        RunAltQEscTest(holdAltDuringEsc: false);
+    }
+
+    private static void RunAltQEscTest(bool holdAltDuringEsc)
+    {
+        var exePath = Environment.GetEnvironmentVariable("PINPOINT_TEST_EXE");
+        if (string.IsNullOrWhiteSpace(exePath) || !File.Exists(exePath))
+        {
+            exePath = Path.Combine(AppContext.BaseDirectory, "Pinpoint.exe");
+        }
+        Assert.True(File.Exists(exePath), $"Pinpoint executable not found at: {exePath}");
+
+        var tempRoot = Path.Combine(Path.GetTempPath(), $"PinpointE2EEsc-{Guid.NewGuid():N}");
+        var appDataDir = Path.Combine(tempRoot, "appdata");
+        var homeDir = Path.Combine(tempRoot, "home");
+        var capturesDir = Path.Combine(homeDir, ".pinpoint", "captures");
+        Directory.CreateDirectory(appDataDir);
+        Directory.CreateDirectory(capturesDir);
+
+        new PinpointConfigStore(Path.Combine(appDataDir, "config.json")).Save(new PinpointConfig
+        {
+            CaptureShortcut = HotKeyShortcut.DefaultCapture,
+            CapturesDirectoryPath = capturesDir,
+            Language = AppLanguage.English,
+            EnableAutoOCR = false,
+            ShowTrayIcon = false
+        });
+
+        var instanceId = $"e2e-esc-{Guid.NewGuid():N}";
+        Process? appProc = null;
+        try
+        {
+            var psi = new ProcessStartInfo
+            {
+                FileName = exePath,
+                Arguments = $"--instance-id {instanceId}",
+                UseShellExecute = false
+            };
+            psi.Environment["PINPOINT_APPDATA_DIR"] = appDataDir;
+            psi.Environment["PINPOINT_HOME_DIR"] = homeDir;
+            psi.Environment["PINPOINT_INSTANCE_ID"] = instanceId;
+            appProc = Process.Start(psi)!;
+            Thread.Sleep(1500);
+
+            if (holdAltDuringEsc)
+            {
+                // Hold Alt down, tap Q, wait for overlay, press Esc while Alt is STILL down, then release Alt.
+                var altDown = new INPUT { type = INPUT_KEYBOARD, U = new InputUnion { ki = new KEYBDINPUT { wVk = VK_MENU } } };
+                var altUp = new INPUT { type = INPUT_KEYBOARD, U = new InputUnion { ki = new KEYBDINPUT { wVk = VK_MENU, dwFlags = KEYEVENTF_KEYUP } } };
+                SendInput(1, [altDown], Marshal.SizeOf<INPUT>());
+                try
+                {
+                    Thread.Sleep(50);
+                    PressKey(VK_Q);
+                    var overlay = WaitForWindow((uint)appProc.Id, r => (r.Right - r.Left) >= 600 && (r.Bottom - r.Top) >= 400, timeoutMs: 8000);
+                    Assert.True(overlay != IntPtr.Zero, "Overlay did not appear after Alt+Q.");
+                    Thread.Sleep(150);
+                    PressKey(VK_ESCAPE);
+                    Thread.Sleep(400);
+                    Assert.False(IsWindowVisible(overlay), "Overlay did not close on Esc while Alt was still held.");
+                }
+                finally
+                {
+                    SendInput(1, [altUp], Marshal.SizeOf<INPUT>());
+                }
+            }
+            else
+            {
+                PressChord(VK_MENU, VK_Q);
+                var overlay = WaitForWindow((uint)appProc.Id, r => (r.Right - r.Left) >= 600 && (r.Bottom - r.Top) >= 400, timeoutMs: 8000);
+                Assert.True(overlay != IntPtr.Zero, "Overlay did not appear after Alt+Q.");
+                Thread.Sleep(150);
+                PressKey(VK_ESCAPE);
+                Thread.Sleep(400);
+                Assert.False(IsWindowVisible(overlay), "Overlay did not close on single Esc after releasing Alt.");
+            }
+        }
+        finally
+        {
+            try
+            {
+                if (appProc is not null && !appProc.HasExited)
+                {
+                    appProc.Kill(entireProcessTree: true);
+                    appProc.WaitForExit(3000);
+                }
+            }
+            catch { }
+            try { Directory.Delete(tempRoot, recursive: true); } catch { }
+        }
+    }
+
+    [Fact]
     public void CloseEditorWithAltF4KeepEditingThenDiscardKeepsAppAlive()
     {
         var exePath = Environment.GetEnvironmentVariable("PINPOINT_TEST_EXE");
