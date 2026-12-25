@@ -146,7 +146,6 @@ public sealed class AnnotationCanvasControl : FrameworkElement
         FocusVisualStyle = null;
         ClipToBounds = true;
         InputMethod.SetIsInputMethodEnabled(this, false);
-        InputMethod.SetPreferredImeState(this, InputMethodState.Off);
 
         Loaded += (_, _) =>
         {

@@ -6,6 +6,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Interop;
 using System.Windows.Media;
+using System.Windows.Threading;
 using Pinpoint.App.Export;
 using Pinpoint.App.Interop;
 using Pinpoint.App.Rendering;
@@ -19,6 +20,7 @@ public sealed class TrayIconController : IDisposable
 {
     private const uint TrayIconId = 1;
     private const uint CallbackMessage = NativeMethods.WM_APP + 101;
+    private const int MaxAddRetries = 20;
 
     private readonly PinpointConfigStore _configStore;
     private readonly HwndSource _messageWindow;
@@ -26,6 +28,9 @@ public sealed class TrayIconController : IDisposable
     private readonly Func<uint, NativeMethods.NOTIFYICONDATAW, bool> _shellNotifyIcon;
     private readonly TimeSpan _retryInterval;
     private readonly string? _storageBaseDirectory;
+    private readonly uint _taskbarCreatedMsg;
+    private DispatcherTimer? _retryTimer;
+    private int _retryAttempts;
     private IntPtr _iconHandle;
     private bool _iconAdded;
 
@@ -55,6 +60,7 @@ public sealed class TrayIconController : IDisposable
         _shellNotifyIcon = shellNotifyIcon ?? DefaultShellNotifyIcon;
         _retryInterval = retryInterval ?? TimeSpan.FromSeconds(3);
         _storageBaseDirectory = storageBaseDirectory;
+        _taskbarCreatedMsg = NativeMethods.RegisterWindowMessageW("TaskbarCreated");
         var parameters = new HwndSourceParameters("PinpointTraySink")
         {
             Width = 0,
@@ -77,12 +83,17 @@ public sealed class TrayIconController : IDisposable
         {
             AddIcon(config);
         }
-        else if (!needed && _iconAdded)
+        else if (!needed)
         {
-            RemoveIcon();
+            StopRetryTimer();
+            if (_iconAdded)
+            {
+                RemoveIcon();
+            }
         }
         else if (needed && _iconAdded)
         {
+            StopRetryTimer();
             UpdateTooltip(config.CaptureShortcut);
         }
     }
@@ -116,11 +127,54 @@ public sealed class TrayIconController : IDisposable
             data.uTimeoutOrVersion = NativeMethods.NOTIFYICON_VERSION_4;
             _shellNotifyIcon(NativeMethods.NIM_SETVERSION, data);
             _iconAdded = true;
+            _retryAttempts = 0;
+            StopRetryTimer();
+        }
+        else
+        {
+            ScheduleRetry();
+        }
+    }
+
+    private void ScheduleRetry()
+    {
+        if (_retryAttempts >= MaxAddRetries)
+        {
+            StopRetryTimer();
+            return;
+        }
+        if (_retryTimer is null)
+        {
+            _retryTimer = new DispatcherTimer { Interval = _retryInterval };
+            _retryTimer.Tick += (_, _) =>
+            {
+                _retryTimer?.Stop();
+                if (_iconAdded)
+                {
+                    _retryAttempts = 0;
+                    return;
+                }
+                _retryAttempts++;
+                UpdateIconVisibility();
+            };
+        }
+        if (!_retryTimer.IsEnabled)
+        {
+            _retryTimer.Start();
+        }
+    }
+
+    private void StopRetryTimer()
+    {
+        if (_retryTimer is not null)
+        {
+            _retryTimer.Stop();
         }
     }
 
     private void RemoveIcon()
     {
+        StopRetryTimer();
         if (!_iconAdded) return;
         var data = new NativeMethods.NOTIFYICONDATAW
         {
@@ -161,6 +215,15 @@ public sealed class TrayIconController : IDisposable
 
     private IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
     {
+        if (_taskbarCreatedMsg != 0 && (uint)msg == _taskbarCreatedMsg)
+        {
+            _iconAdded = false;
+            _retryAttempts = 0;
+            StopRetryTimer();
+            UpdateIconVisibility();
+            handled = true;
+            return IntPtr.Zero;
+        }
         if (msg == CallbackMessage)
         {
             var eventId = (int)(lParam.ToInt64() & 0xFFFF);
@@ -200,9 +263,9 @@ public sealed class TrayIconController : IDisposable
 
         var captureItem = new MenuItem
         {
-            Header = L.Tr(
+            Header = EscapeAccessKey(L.Tr(
                 $"区域截图 ({config.CaptureShortcut.DisplayString})",
-                $"Capture ({config.CaptureShortcut.DisplayString})")
+                $"Capture ({config.CaptureShortcut.DisplayString})"))
         };
         captureItem.Click += (_, _) => StartCaptureRequested?.Invoke();
         _menu.Items.Add(captureItem);
@@ -211,9 +274,9 @@ public sealed class TrayIconController : IDisposable
         {
             var conflict = new MenuItem
             {
-                Header = L.Tr(
+                Header = EscapeAccessKey(L.Tr(
                     $"快捷键 {config.CaptureShortcut.DisplayString} 已被占用（点击更换）",
-                    $"{config.CaptureShortcut.DisplayString} is used by another app (click to change)"),
+                    $"{config.CaptureShortcut.DisplayString} is used by another app (click to change)")),
                 FontWeight = FontWeights.SemiBold
             };
             conflict.SetResourceReference(Control.ForegroundProperty, "DangerBrush");
@@ -237,7 +300,7 @@ public sealed class TrayIconController : IDisposable
         {
             foreach (var entry in entries)
             {
-                var item = new MenuItem { Header = FormatEntryLabel(entry) };
+                var item = new MenuItem { Header = EscapeAccessKey(FormatEntryLabel(entry)) };
 
                 var copyMd = new MenuItem { Header = L.Tr("复制 Markdown 指令", "Copy Markdown Instructions") };
                 copyMd.Click += (_, _) => ClipboardService.TrySetText(entry.MarkdownPrompt, out _);
@@ -293,112 +356,7 @@ public sealed class TrayIconController : IDisposable
         _menu.Items.Add(quit);
     }
 
-    /// <summary>Builds a visual preview card mirroring the tray menu for deterministic CI screenshot inspection.</summary>
-    public static FrameworkElement BuildMenuPreviewCard(HotKeyShortcut shortcut, bool shortcutTaken, IReadOnlyList<CaptureHistoryEntry> entries)
-    {
-        var panel = new StackPanel { MinWidth = 280 };
-
-        void AddHeader(string text)
-        {
-            var tb = new TextBlock
-            {
-                Text = text,
-                FontSize = 11,
-                FontWeight = FontWeights.SemiBold,
-                Margin = new Thickness(12, 6, 12, 3)
-            };
-            tb.SetResourceReference(TextBlock.ForegroundProperty, "TextSecondaryBrush");
-            panel.Children.Add(tb);
-        }
-
-        void AddRow(string text, bool enabled = true, bool isDanger = false, bool hasSubmenu = false)
-        {
-            var row = new Grid { Margin = new Thickness(6, 1, 6, 1) };
-            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-
-            var tb = new TextBlock
-            {
-                Text = text,
-                FontSize = 12.5,
-                Margin = new Thickness(8, 5, 8, 5),
-                Opacity = enabled ? 1.0 : 0.5,
-                FontWeight = isDanger ? FontWeights.SemiBold : FontWeights.Normal,
-                TextTrimming = TextTrimming.CharacterEllipsis
-            };
-            tb.SetResourceReference(TextBlock.ForegroundProperty, isDanger ? "DangerBrush" : "TextPrimaryBrush");
-            Grid.SetColumn(tb, 0);
-            row.Children.Add(tb);
-
-            if (hasSubmenu)
-            {
-                var arrow = new TextBlock
-                {
-                    Text = "›",
-                    FontSize = 14,
-                    Margin = new Thickness(4, 3, 8, 3),
-                    VerticalAlignment = VerticalAlignment.Center
-                };
-                arrow.SetResourceReference(TextBlock.ForegroundProperty, "TextSecondaryBrush");
-                Grid.SetColumn(arrow, 1);
-                row.Children.Add(arrow);
-            }
-
-            panel.Children.Add(row);
-        }
-
-        void AddSep()
-        {
-            var sep = new Border { Height = 1, Margin = new Thickness(8, 4, 8, 4) };
-            sep.SetResourceReference(Border.BackgroundProperty, "DividerBrush");
-            panel.Children.Add(sep);
-        }
-
-        AddHeader("Pinpoint");
-        AddRow(L.Tr($"区域截图 ({shortcut.DisplayString})", $"Capture ({shortcut.DisplayString})"));
-        if (shortcutTaken)
-        {
-            AddRow(
-                L.Tr($"快捷键 {shortcut.DisplayString} 已被占用（点击更换）", $"{shortcut.DisplayString} is used by another app (click to change)"),
-                isDanger: true);
-        }
-        AddSep();
-        AddHeader(L.Tr("最近截图", "Recent"));
-        if (entries.Count == 0)
-        {
-            AddRow(L.Tr("暂无截图记录", "No captures yet"), enabled: false);
-        }
-        else
-        {
-            foreach (var e in entries.Take(5))
-            {
-                AddRow(FormatEntryLabel(e), hasSubmenu: true);
-            }
-        }
-        AddSep();
-        AddRow(L.Tr("打开截图目录", "Open Captures Folder"));
-        AddRow(L.Tr("设置…", "Settings…"));
-        AddSep();
-        AddRow(L.Tr("退出 Pinpoint", "Quit Pinpoint"));
-
-        var card = new Border
-        {
-            CornerRadius = new CornerRadius(8),
-            BorderThickness = new Thickness(1),
-            Padding = new Thickness(2, 4, 2, 4),
-            Child = panel
-        };
-        card.SetResourceReference(Border.BackgroundProperty, "MenuBgBrush");
-        card.SetResourceReference(Border.BorderBrushProperty, "CardBorderBrush");
-
-        var host = new Border
-        {
-            Padding = new Thickness(16),
-            Child = card
-        };
-        host.SetResourceReference(Border.BackgroundProperty, "WindowBgBrush");
-        return host;
-    }
+    private static string EscapeAccessKey(string text) => text.Replace("_", "__");
 
     private static MenuItem MakeHeader(string text)
     {
@@ -451,6 +409,7 @@ public sealed class TrayIconController : IDisposable
 
     public void Dispose()
     {
+        StopRetryTimer();
         RemoveIcon();
         if (_iconHandle != IntPtr.Zero)
         {

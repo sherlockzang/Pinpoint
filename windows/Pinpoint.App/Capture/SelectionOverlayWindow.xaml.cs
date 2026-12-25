@@ -80,7 +80,6 @@ public partial class SelectionOverlayWindow : Window
         };
 
         InputMethod.SetIsInputMethodEnabled(this, false);
-        InputMethod.SetPreferredImeState(this, InputMethodState.Off);
 
         LoupeCard.Clip = new RectangleGeometry(new Rect(0, 0, LoupeWidth, LoupeHeight), 11, 11);
     }
