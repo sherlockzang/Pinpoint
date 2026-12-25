@@ -1,10 +1,12 @@
 using System.Diagnostics;
 using System.IO;
 using System.Windows;
+using System.Windows.Interop;
 using System.Windows.Threading;
 using Microsoft.Win32;
 using Pinpoint.App.Capture;
 using Pinpoint.App.Editor;
+using Pinpoint.App.Interop;
 using Pinpoint.App.Rendering;
 using Pinpoint.App.Themes;
 using Pinpoint.Core.Color;
@@ -158,6 +160,7 @@ public sealed class AppCoordinator : IDisposable
         var doc = storage.LoadDocumentState(sessionId);
         if (doc is null || string.IsNullOrEmpty(doc.RawImagePath) || !File.Exists(doc.RawImagePath))
         {
+            NotifyReopenFailure();
             return;
         }
         try
@@ -166,7 +169,24 @@ public sealed class AppCoordinator : IDisposable
             var pixels = AnnotationRenderer.DecodePng(rawBytes);
             ShowEditorWindow(pixels, doc, storage);
         }
-        catch { }
+        catch
+        {
+            NotifyReopenFailure();
+        }
+    }
+
+    private void NotifyReopenFailure()
+    {
+        var title = L.Tr("无法重新打开该批注", "These annotations cannot be reopened");
+        var body = L.Tr("原始未标注底图已不存在或会话文件已清理。", "The original screenshot has been removed or cleaned up.");
+        if (ReopenFailureNotifier is not null)
+        {
+            ReopenFailureNotifier(title, body);
+        }
+        else
+        {
+            MessageBox.Show(body, title, MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
     }
 
     private void ShowEditorWindow(PixelBuffer pixels, AnnotationDocument doc, CaptureStorage storage)
@@ -202,6 +222,11 @@ public sealed class AppCoordinator : IDisposable
                 _settingsWindow.WindowState = WindowState.Normal;
             }
             _settingsWindow.Activate();
+            var existingHwnd = new WindowInteropHelper(_settingsWindow).Handle;
+            if (existingHwnd != IntPtr.Zero)
+            {
+                NativeMethods.SetForegroundWindow(existingHwnd);
+            }
             return;
         }
 
@@ -221,17 +246,34 @@ public sealed class AppCoordinator : IDisposable
         _settingsWindow = win;
         win.Show();
         win.Activate();
+        var hwnd = new WindowInteropHelper(win).Handle;
+        if (hwnd != IntPtr.Zero)
+        {
+            NativeMethods.SetForegroundWindow(hwnd);
+        }
     }
 
     private void OpenCapturesDirectory()
     {
         var dir = _configStore.Load().ExpandedCapturesDirectoryPath;
-        Directory.CreateDirectory(dir);
         try
         {
+            Directory.CreateDirectory(dir);
             Process.Start(new ProcessStartInfo { FileName = dir, UseShellExecute = true });
         }
-        catch { }
+        catch (Exception ex)
+        {
+            var title = "Pinpoint";
+            var body = L.Tr($"无法打开截图目录：{ex.Message}", $"Could not open captures folder: {ex.Message}");
+            if (ErrorNotifier is not null)
+            {
+                ErrorNotifier(title, body);
+            }
+            else
+            {
+                MessageBox.Show(body, title, MessageBoxButton.OK, MessageBoxImage.Warning);
+            }
+        }
     }
 
     private void OnUserPreferenceChanged(object sender, UserPreferenceChangedEventArgs e)

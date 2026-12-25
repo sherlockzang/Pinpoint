@@ -3,6 +3,7 @@ using System.IO.Pipes;
 using System.Security.Cryptography;
 using System.Text;
 using System.Windows;
+using Pinpoint.App.Interop;
 
 namespace Pinpoint.App.Shell;
 
@@ -49,6 +50,7 @@ public sealed class SingleInstanceManager : IDisposable
             using var client = new NamedPipeClientStream(".", _pipeName, PipeDirection.Out);
             client.Connect(timeout: 1500);
             using var writer = new StreamWriter(client, Encoding.UTF8) { AutoFlush = true };
+            NativeMethods.AllowSetForegroundWindow(NativeMethods.ASFW_ANY);
             writer.WriteLine("REOPEN_SETTINGS");
             return true;
         }

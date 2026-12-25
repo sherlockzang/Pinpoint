@@ -175,7 +175,11 @@ public static class ScreenCaptureService
             }
 
             oldObj = NativeMethods.SelectObject(memDc, dib);
-            BitBltFunc(memDc, 0, 0, width, height, screenDc, x, y, NativeMethods.SRCCOPY | NativeMethods.CAPTUREBLT);
+            if (!BitBltFunc(memDc, 0, 0, width, height, screenDc, x, y, NativeMethods.SRCCOPY | NativeMethods.CAPTUREBLT))
+            {
+                var err = Marshal.GetLastWin32Error();
+                throw new InvalidOperationException($"BitBlt failed (Win32 error {err}).");
+            }
 
             var byteCount = width * height * 4;
             var raw = new byte[byteCount];

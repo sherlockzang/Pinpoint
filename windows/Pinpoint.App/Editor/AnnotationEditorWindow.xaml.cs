@@ -637,12 +637,7 @@ public partial class AnnotationEditorWindow : Window
             {
                 // Roll back clipboard ONLY if it still contains what we wrote.
                 ClipboardService.ClearIfUnchanged(seq);
-                MessageBox.Show(
-                    this,
-                    L.Tr($"截图没有保存成功，请检查保存目录是否可写：\n{_storage.CapturesDirectory}", $"The screenshot could not be saved. Check that this folder is writable:\n{_storage.CapturesDirectory}"),
-                    "Pinpoint",
-                    MessageBoxButton.OK,
-                    MessageBoxImage.Warning);
+                PresentSaveFailure();
                 return;
             }
 
@@ -661,15 +656,51 @@ public partial class AnnotationEditorWindow : Window
         }
     }
 
+    private void PresentSaveFailure(string? detail = null)
+    {
+        var message = L.Tr(
+            $"截图没有保存成功，请检查保存目录是否可写：\n{_storage.CapturesDirectory}",
+            $"The screenshot could not be saved. Check that this folder is writable:\n{_storage.CapturesDirectory}");
+        if (!string.IsNullOrWhiteSpace(detail))
+        {
+            message += $"\n\n{detail}";
+        }
+        if (SaveFailureNotifier is not null)
+        {
+            SaveFailureNotifier(message);
+        }
+        else
+        {
+            MessageBox.Show(this, message, "Pinpoint", MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
+    }
+
     private string? ExportForDragging()
     {
         if (_isExporting || ExportHandler is null) return null;
         var path = ReserveFilePath();
         if (_hasExported && MatchesSavedDocument) return path;
         _document = _document with { ImagePath = path };
-        if (!ExportHandler(_basePixels, _document, path))
+        _isExporting = true;
+        var ok = false;
+        string? detail = null;
+        try
+        {
+            ok = ExportHandler(_basePixels, _document, path);
+        }
+        catch (Exception ex)
+        {
+            ok = false;
+            detail = ex.Message;
+        }
+        finally
+        {
+            _isExporting = false;
+        }
+        if (!ok)
         {
             ShowTemporaryStatus(L.Tr("导出失败，无法拖出图片", "Export failed"));
+            PresentSaveFailure(detail);
             return null;
         }
         _hasExported = true;

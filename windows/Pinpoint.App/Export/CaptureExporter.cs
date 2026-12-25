@@ -51,7 +51,14 @@ public sealed class CaptureExporter
 
         if (_cleanupPolicy != AutoCleanupPolicy.Never)
         {
-            _storage.CleanupOldCaptures(_cleanupPolicy);
+            try
+            {
+                _storage.CleanupOldCaptures(_cleanupPolicy);
+            }
+            catch
+            {
+                // Post-save cleanup must never fail an already-saved export.
+            }
         }
 
         return new CaptureExportResult(saved, rendered);

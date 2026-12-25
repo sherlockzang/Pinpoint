@@ -16,10 +16,12 @@ public partial class App : Application
 {
     private SingleInstanceManager? _singleInstance;
     private AppCoordinator? _coordinator;
+    private bool _showingUnhandledError;
 
     protected override void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
+        DispatcherUnhandledException += OnDispatcherUnhandledException;
 
         var galleryDir = GetOptionValue(e.Args, "--capture-gallery");
         if (!string.IsNullOrWhiteSpace(galleryDir))
@@ -82,6 +84,28 @@ public partial class App : Application
         if (HasFlag(e.Args, "--open-settings"))
         {
             _coordinator.ShowSettings();
+        }
+    }
+
+    private void OnDispatcherUnhandledException(object sender, System.Windows.Threading.DispatcherUnhandledExceptionEventArgs e)
+    {
+        e.Handled = true;
+        if (_showingUnhandledError)
+        {
+            return;
+        }
+        _showingUnhandledError = true;
+        try
+        {
+            MessageBox.Show(
+                L.Tr($"Pinpoint 遇到未预期的错误，但程序仍在运行：\n{e.Exception.Message}", $"Pinpoint encountered an unexpected error, but is still running:\n{e.Exception.Message}"),
+                "Pinpoint",
+                MessageBoxButton.OK,
+                MessageBoxImage.Warning);
+        }
+        finally
+        {
+            _showingUnhandledError = false;
         }
     }
 

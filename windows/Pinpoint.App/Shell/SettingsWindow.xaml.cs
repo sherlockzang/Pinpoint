@@ -137,10 +137,29 @@ public partial class SettingsWindow : Window
             : _config.CaptureShortcut.DisplayString;
     }
 
+    private void ShowError(string message)
+    {
+        if (ErrorNotifier is not null)
+        {
+            ErrorNotifier(message);
+        }
+        else
+        {
+            MessageBox.Show(this, message, "Pinpoint", MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
+    }
+
     private void SaveAndNotify(Func<PinpointConfig, PinpointConfig> transform)
     {
-        _config = _configStore.Update(transform);
-        ConfigChanged?.Invoke(_config);
+        try
+        {
+            _config = _configStore.Update(transform);
+            ConfigChanged?.Invoke(_config);
+        }
+        catch (Exception ex)
+        {
+            ShowError(L.Tr($"保存设置失败：{ex.Message}", $"Could not save settings: {ex.Message}"));
+        }
     }
 
     protected override void OnPreviewKeyDown(KeyEventArgs e)
@@ -222,12 +241,15 @@ public partial class SettingsWindow : Window
     private void OnOpenDirClick(object sender, RoutedEventArgs e)
     {
         var dir = _config.ExpandedCapturesDirectoryPath;
-        Directory.CreateDirectory(dir);
         try
         {
+            Directory.CreateDirectory(dir);
             Process.Start(new ProcessStartInfo { FileName = dir, UseShellExecute = true });
         }
-        catch { }
+        catch (Exception ex)
+        {
+            ShowError(L.Tr($"无法打开截图目录：{ex.Message}", $"Could not open captures folder: {ex.Message}"));
+        }
     }
 
     private void OnChangeDirClick(object sender, RoutedEventArgs e)
@@ -267,21 +289,28 @@ public partial class SettingsWindow : Window
             return;
         }
 
-        var storage = new CaptureStorage(_config.ExpandedCapturesDirectoryPath);
-        var result = storage.CleanupOldCaptures(_config.AutoCleanupPolicy);
-        if (result.RemovedFiles > 0)
+        try
         {
-            var mb = result.FreedBytes / 1_048_576.0;
-            var sizeText = mb >= 0.1
-                ? mb.ToString("0.0", CultureInfo.InvariantCulture) + " MB"
-                : $"{Math.Max(1, (int)Math.Round(result.FreedBytes / 1024.0, MidpointRounding.AwayFromZero))} KB";
-            ShowCleanupFeedback(L.Tr(
-                $"已清理 {result.RemovedFiles} 张旧截图（释放 {sizeText}）",
-                $"Removed {result.RemovedFiles} old captures ({sizeText} freed)"));
+            var storage = new CaptureStorage(_config.ExpandedCapturesDirectoryPath);
+            var result = storage.CleanupOldCaptures(_config.AutoCleanupPolicy);
+            if (result.RemovedFiles > 0)
+            {
+                var mb = result.FreedBytes / 1_048_576.0;
+                var sizeText = mb >= 0.1
+                    ? mb.ToString("0.0", CultureInfo.InvariantCulture) + " MB"
+                    : $"{Math.Max(1, (int)Math.Round(result.FreedBytes / 1024.0, MidpointRounding.AwayFromZero))} KB";
+                ShowCleanupFeedback(L.Tr(
+                    $"已清理 {result.RemovedFiles} 张旧截图（释放 {sizeText}）",
+                    $"Removed {result.RemovedFiles} old captures ({sizeText} freed)"));
+            }
+            else
+            {
+                ShowCleanupFeedback(L.Tr("当前没有需要清理的旧截图", "Nothing to clean up"));
+            }
         }
-        else
+        catch (Exception ex)
         {
-            ShowCleanupFeedback(L.Tr("当前没有需要清理的旧截图", "Nothing to clean up"));
+            ShowError(L.Tr($"清理旧截图失败：{ex.Message}", $"Could not clean up old captures: {ex.Message}"));
         }
     }
 
