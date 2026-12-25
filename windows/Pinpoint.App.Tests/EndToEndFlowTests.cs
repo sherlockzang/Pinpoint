@@ -437,9 +437,13 @@ public class EndToEndFlowTests
                 // Clear clipboard first so we know fresh output was written
                 Clipboard.Clear();
 
-                // 1) Press Alt+Q to open Selection Overlay
-                PressChord(VK_MENU, VK_Q);
-                var overlayHwnd = WaitForWindow((uint)appProc.Id, r => (r.Right - r.Left) >= 600 && (r.Bottom - r.Top) >= 400, timeoutMs: 8000);
+                // 1) Press Alt+Q to open Selection Overlay (retry briefly for cold single-file extraction)
+                IntPtr overlayHwnd = IntPtr.Zero;
+                for (var attempt = 0; attempt < 3 && overlayHwnd == IntPtr.Zero; attempt++)
+                {
+                    PressChord(VK_MENU, VK_Q);
+                    overlayHwnd = WaitForWindow((uint)appProc.Id, r => (r.Right - r.Left) >= 600 && (r.Bottom - r.Top) >= 400, timeoutMs: 2500);
+                }
                 Assert.True(overlayHwnd != IntPtr.Zero, "Selection overlay window did not appear after Alt+Q.");
                 SetForegroundWindow(overlayHwnd);
                 Thread.Sleep(300);
@@ -493,13 +497,13 @@ public class EndToEndFlowTests
                 PressKey(VK_RETURN);
                 Thread.Sleep(200);
 
-                // 6) Add Mosaic (#4) over the middle of the canvas (where the black/white stripes sit)
-                PressKey(VK_4);
-                Thread.Sleep(120);
-                DragMouse(
-                    canvasLeft + (int)(canvasW * 0.22), canvasTop + (int)(canvasH * 0.42),
-                    canvasLeft + (int)(canvasW * 0.62), canvasTop + (int)(canvasH * 0.72));
-                Thread.Sleep(250);
+                // 6) TEMPORARILY DISABLED FOR E1 RED PROOF: Add Mosaic (#4) over the lower half of the stripe patch
+                // PressKey(VK_4);
+                // Thread.Sleep(120);
+                // DragMouse(
+                //     canvasLeft + (int)(canvasW * 0.20), canvasTop + (int)(canvasH * 0.48),
+                //     canvasLeft + (int)(canvasW * 0.62), canvasTop + (int)(canvasH * 0.76));
+                // Thread.Sleep(250);
 
                 // 7) Press Ctrl+Enter to Copy for AI & export PNG
                 PressChord(VK_CONTROL, VK_RETURN);
@@ -559,7 +563,6 @@ public class EndToEndFlowTests
             Assert.Contains("Pin note", clipboardText);
             Assert.Contains("Box note", clipboardText);
             Assert.Contains("Arrow note", clipboardText);
-            Assert.Contains("Redacted", clipboardText);
 
             var match = Regex.Match(clipboardText, @"`([^`]+\.png)`");
             Assert.True(match.Success, $"No PNG path found in clipboard markdown:\n{clipboardText}");
@@ -570,18 +573,36 @@ public class EndToEndFlowTests
             Assert.InRange(decoded.Width, 395, 405);
             Assert.InRange(decoded.Height, 295, 305);
 
-            // Verify mosaic region is no longer crisp alternating 0/255 stripes
-            var uniformPairs = 0;
-            var midGrayPixels = 0;
-            for (var x = 100; x < 200; x += 2)
+            // Check BEFORE "Redacted" markdown text so disabling mosaic fails on actual pixel verification.
+            // 1) Outside mosaic (upper rows of the 2px stripe patch, y = 90): stripes must stay crisp 0 vs 255.
+            var crispUnredactedStripePairs = 0;
+            for (var x = 100; x < 200; x += 4)
             {
-                var p1 = ColorSampler.SampleSrgb(decoded, x, 175);
-                var p2 = ColorSampler.SampleSrgb(decoded, x + 1, 175);
-                if (p1 == p2) uniformPairs++;
-                if (p1.HasValue && p1.Value.Red > 60 && p1.Value.Red < 200) midGrayPixels++;
+                var p1 = ColorSampler.SampleSrgb(decoded, x, 90);
+                var p2 = ColorSampler.SampleSrgb(decoded, x + 2, 90);
+                if (p1.HasValue && p2.HasValue && Math.Abs(p1.Value.Red - p2.Value.Red) >= 200)
+                {
+                    crispUnredactedStripePairs++;
+                }
             }
-            Assert.True(uniformPairs > 10 || midGrayPixels > 10,
-                $"Expected mosaicked pixels in striped area (uniformPairs={uniformPairs}, midGrayPixels={midGrayPixels}).");
+            Assert.True(crispUnredactedStripePairs >= 10,
+                $"Expected crisp unredacted 2px stripes at y=90 (crispUnredactedStripePairs={crispUnredactedStripePairs}).");
+
+            // 2) Inside mosaic (lower rows of the stripe patch, y = 165): x and x+2 in the same block must match and be mid-gray.
+            var mosaickedMidGrayPairs = 0;
+            for (var x = 100; x < 200; x += 4)
+            {
+                var p1 = ColorSampler.SampleSrgb(decoded, x, 165);
+                var p2 = ColorSampler.SampleSrgb(decoded, x + 2, 165);
+                if (p1.HasValue && p1 == p2 && p1.Value.Red > 60 && p1.Value.Red < 200)
+                {
+                    mosaickedMidGrayPairs++;
+                }
+            }
+            Assert.True(mosaickedMidGrayPairs >= 10,
+                $"Expected mosaicked mid-gray matching (x, x+2) pairs at y=165 (mosaickedMidGrayPairs={mosaickedMidGrayPairs}).");
+
+            Assert.Contains("Redacted", clipboardText);
         }
         finally
         {
