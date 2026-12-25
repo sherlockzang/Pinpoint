@@ -67,9 +67,9 @@ jobs:
             Write-Host "OCR inspection note: $($_.Exception.Message)"
           }
 
-      - name: Run unit tests
+      - name: Run unit and integration tests
         shell: pwsh
-        run: dotnet test windows/Pinpoint.sln -c Release --no-build --logger "trx;LogFileName=results.trx"
+        run: dotnet test windows/Pinpoint.sln -c Release --no-build --filter "Category!=E2E" --logger "trx;LogFileName=results.trx"
 
       - name: Publish self-contained single-file
         shell: pwsh
@@ -86,19 +86,19 @@ jobs:
           Compress-Archive -Path publish/Pinpoint/* -DestinationPath dist-win/Pinpoint-win-x64.zip -Force
           Get-ChildItem dist-win
 
-      - name: Capture screenshots
+      - name: Run E2E SendInput test against published executable
+        shell: pwsh
+        run: |
+          $env:PINPOINT_TEST_EXE = (Resolve-Path publish/Pinpoint/Pinpoint.exe).Path
+          dotnet test windows/Pinpoint.App.Tests/Pinpoint.App.Tests.csproj -c Release --no-build --filter "Category=E2E" --logger "trx;LogFileName=e2e.trx"
+
+      - name: Capture full UI screenshot gallery
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path screenshots | Out-Null
           $exe = (Resolve-Path publish/Pinpoint/Pinpoint.exe).Path
-          $p1 = Start-Process -FilePath $exe -ArgumentList "--smoke-screenshot", "$PWD/screenshots/smoke.png" -Wait -PassThru
-          if ($p1.ExitCode -ne 0) { exit $p1.ExitCode }
-          $p2 = Start-Process -FilePath $exe -ArgumentList "--screenshot-selection", "$PWD/screenshots" -Wait -PassThru
-          if ($p2.ExitCode -ne 0) { exit $p2.ExitCode }
-          $p3 = Start-Process -FilePath $exe -ArgumentList "--screenshot-editor", "$PWD/screenshots" -Wait -PassThru
-          if ($p3.ExitCode -ne 0) { exit $p3.ExitCode }
-          $p4 = Start-Process -FilePath $exe -ArgumentList "--screenshot-step6", "$PWD/screenshots" -Wait -PassThru
-          if ($p4.ExitCode -ne 0) { exit $p4.ExitCode }
+          $proc = Start-Process -FilePath $exe -ArgumentList "--capture-gallery", "$PWD/screenshots" -Wait -PassThru
+          if ($proc.ExitCode -ne 0) { exit $proc.ExitCode }
           Get-ChildItem screenshots
 
       - name: Upload Pinpoint-win-x64.zip
