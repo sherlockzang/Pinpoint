@@ -260,7 +260,12 @@ public class SmallIssuesReworkTests
             var pixels = OpenAndCloseEditor(isolated);
             // Never collects here: that is the app's job.
             WpfTestHost.PumpUntil(() => !pixels.IsAlive, timeoutMs: 6000);
-            Assert.False(pixels.IsAlive, "The screenshot is still in memory 6 seconds after closing the editor.");
+            if (!pixels.IsAlive) return;
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+            GC.Collect();
+            Assert.Fail("The screenshot is still in memory 6 seconds after closing the editor: "
+                        + (pixels.IsAlive ? "something still refers to it." : "nothing collected it."));
         });
     }
 

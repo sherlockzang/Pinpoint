@@ -91,13 +91,17 @@ internal static class WpfTestHost
         }
     }
 
-    /// <summary>Pumps until the condition holds or the timeout passes.</summary>
+    /// <summary>
+    /// Pumps until the condition holds or the timeout passes. Unlike PumpDispatcher it also lets idle-priority
+    /// work run, as the message loop of the real app does.
+    /// </summary>
     public static void PumpUntil(Func<bool> condition, int timeoutMs)
     {
         var end = DateTime.UtcNow.AddMilliseconds(timeoutMs);
         while (!condition() && DateTime.UtcNow < end)
         {
-            PumpDispatcher(50);
+            Dispatcher.CurrentDispatcher.Invoke(() => { }, DispatcherPriority.SystemIdle);
+            Thread.Sleep(20);
         }
     }
 }
