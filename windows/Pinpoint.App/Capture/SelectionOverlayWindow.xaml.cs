@@ -70,6 +70,8 @@ public partial class SelectionOverlayWindow : Window
 
         InputMethod.SetIsInputMethodEnabled(this, false);
         InputMethod.SetPreferredImeState(this, InputMethodState.Off);
+
+        LoupeCard.Clip = new RectangleGeometry(new Rect(0, 0, LoupeWidth, LoupeHeight), 11, 11);
     }
 
     public void PositionPhysically()
@@ -456,11 +458,12 @@ public partial class SelectionOverlayWindow : Window
 
             SizePillText.Text = text;
             SizePill.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+            SizePill.UpdateLayout();
             var pillSize = SizePill.DesiredSize;
-            var y = pillRect.Top - pillSize.Height - 8;
+            var y = pillRect.Top - pillSize.Height - 10;
             if (y < 8)
             {
-                y = Math.Min(boundsH - pillSize.Height - 8, pillRect.Bottom + 8);
+                y = Math.Min(boundsH - pillSize.Height - 8, pillRect.Bottom + 10);
             }
             var x = Math.Max(8, Math.Min(boundsW - pillSize.Width - 8, pillRect.Left));
             Canvas.SetLeft(SizePill, x);
