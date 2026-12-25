@@ -52,9 +52,16 @@ final class SettingsProcessDelegate: NSObject, NSApplicationDelegate {
         windowController = controller
         if let topLeft { controller.window?.setFrameTopLeftPoint(topLeft) }
 
+        bringWindowToFront()
+    }
+
+    /// The annotation panel floats above normal windows, so a normal settings window would open behind it.
+    /// Settings floats as well while it is in use, and becomes a normal window once the user turns elsewhere.
+    private func bringWindowToFront() {
+        guard let window = windowController?.window else { return }
+        window.level = .floating
         NSApp.activate(ignoringOtherApps: true)
-        controller.showWindow(nil)
-        controller.window?.makeKeyAndOrderFront(nil)
+        window.makeKeyAndOrderFront(nil)
     }
 
     /// Text is created with its views, so a language change builds the window again in the same place.
@@ -69,7 +76,12 @@ final class SettingsProcessDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidBecomeActive(_ notification: Notification) {
+        windowController?.window?.level = .floating
         windowController?.refreshSystemStatuses()
+    }
+
+    func applicationDidResignActive(_ notification: Notification) {
+        windowController?.window?.level = .normal
     }
 
     func applicationWillTerminate(_ notification: Notification) {
@@ -77,8 +89,7 @@ final class SettingsProcessDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc private func handleFocusSettings() {
-        NSApp.activate(ignoringOtherApps: true)
-        windowController?.window?.makeKeyAndOrderFront(nil)
+        bringWindowToFront()
         windowController?.refreshSystemStatuses()
     }
 }
