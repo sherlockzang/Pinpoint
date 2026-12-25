@@ -11,7 +11,7 @@ Pinpoint 是给 AI 写修改意见用的截图批注工具：按快捷键截图�
 
 ## 安装与使用
 
-1. 下载 `Pinpoint-win-x64.zip`（见 GitHub Actions 构建产物）。
+1. 到 [Releases](https://github.com/sherlockzang/Pinpoint/releases) 下载 Windows 测试版的 zip（文件名带 `win-x64`）。
 2. 解压到任意文件夹，双击运行 `Pinpoint.exe`。
    程序没有数字签名，第一次打开时可能出现「Windows 已保护你的电脑」。点「更多信息」，再点「仍要运行」。学校或公司管理的电脑可能不提供这个选项。
 3. 按 `Alt+Q` 开始截图（可在设置中更换快捷键，默认避开微信 `Alt+A` 和 QQ `Ctrl+Alt+A`）。
