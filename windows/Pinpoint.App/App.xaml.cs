@@ -119,14 +119,14 @@ public partial class App : Application
                     var doc = new AnnotationDocument
                     {
                         ImagePath = @"C:\Users\demo\.pinpoint\captures\sample.png",
-                        Geometry = new CaptureGeometry(new SizeD(760, 440), new SizeD(1140, 660), 1.5),
+                        Geometry = new CaptureGeometry(new SizeD(760, 440), new SizeD(760, 440), 1.0),
                         SourceContext = new SourceWindowContext
                         {
                             AppName = "Sample App",
                             WindowTitle = isEn ? "General Settings" : "通用设置",
                             WindowLogicalSize = new SizeD(760, 440),
                             DisplayID = 1,
-                            ScaleFactor = 1.5
+                            ScaleFactor = 1.0
                         },
                         BadgeTheme = BadgeColorTheme.Vermilion
                     };
@@ -138,7 +138,7 @@ public partial class App : Application
                             new AnnotationItem
                             {
                                 Kind = AnnotationKind.Box,
-                                Point = new PointD(222, 98),
+                                Point = new PointD(222, 94),
                                 Size = new SizeD(506, 52),
                                 Comment = isEn ? "Change row height to 44px" : "这一行高度改成 44px",
                                 SrgbColor = new SRGBColor(255, 255, 255),
@@ -147,8 +147,8 @@ public partial class App : Application
                             new AnnotationItem
                             {
                                 Kind = AnnotationKind.Arrow,
-                                Point = new PointD(612, 394),
-                                TailPoint = new PointD(510, 412),
+                                Point = new PointD(620, 396),
+                                TailPoint = new PointD(528, 412),
                                 Comment = isEn ? "Set button radius to 8px" : "主按钮圆角改为 8px",
                                 SrgbColor = new SRGBColor(59, 130, 246),
                                 OcrText = isEn ? "Save Changes" : "保存更改"
@@ -156,7 +156,7 @@ public partial class App : Application
                             new AnnotationItem
                             {
                                 Kind = AnnotationKind.Pin,
-                                Point = new PointD(95, 97),
+                                Point = new PointD(138, 102),
                                 Comment = "",
                                 SrgbColor = new SRGBColor(233, 235, 240),
                                 OcrText = isEn ? "Appearance" : "外观"
@@ -164,7 +164,7 @@ public partial class App : Application
                         ],
                         redactions:
                         [
-                            new RedactionRegion(new RectD(224, 304, 196, 22))
+                            new RedactionRegion(new RectD(226, 304, 210, 22))
                         ],
                         globalNote: isEn ? "Keep dark contrast and current spacing" : "保持深色模式对比度与现有间距风格",
                         ocrStatus: isEn ? "Text found: 12" : "已识别 12 处文字");

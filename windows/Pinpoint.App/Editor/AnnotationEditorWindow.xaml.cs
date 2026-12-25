@@ -34,10 +34,11 @@ public partial class AnnotationEditorWindow : Window
     private bool _isExporting;
     private string? _savedFilePath;
     private bool _hasExported;
+    private byte[]? _rawPng;
 
-    /// <summary>Hooked in Step 5 for full PNG rendering &amp; export.</summary>
+    /// <summary>Hooked for full PNG rendering &amp; export (defaults to CaptureExporter).</summary>
     public Func<PixelBuffer, AnnotationDocument, string, bool>? ExportHandler { get; set; }
-    /// <summary>Hooked in Step 5 for Copy Image Only.</summary>
+    /// <summary>Hooked for Copy Image Only (defaults to AnnotationRenderer + ClipboardService).</summary>
     public Func<PixelBuffer, AnnotationDocument, bool>? CopyImageHandler { get; set; }
     /// <summary>Hooked in Step 7 for Windows.Media.Ocr.</summary>
     public Func<PixelBuffer, SizeD, Task<(List<OCRTextBlock> Blocks, string? UnavailableReason)>>? OcrHandler { get; set; }
@@ -62,6 +63,9 @@ public partial class AnnotationEditorWindow : Window
         _canvas = new AnnotationCanvasControl(basePixels, document.Geometry, document.BadgeTheme);
         CanvasHost.Children.Add(_canvas);
         ThumbnailChip.SetThumbnail(CapturedDisplay.CreateFrozenBitmap(basePixels));
+
+        ExportHandler = DefaultExport;
+        CopyImageHandler = DefaultCopyImage;
 
         _onThemeChanged = _ =>
         {
@@ -534,6 +538,24 @@ public partial class AnnotationEditorWindow : Window
         RefreshMetadata();
         SyncAllUI();
         ShowTemporaryStatus(L.Tr("已清空，Ctrl+Z 可恢复", "Cleared. Ctrl+Z to restore"));
+    }
+
+    private bool DefaultExport(PixelBuffer pixels, AnnotationDocument doc, string targetPath)
+    {
+        var exporter = new CaptureExporter(_storage, _config.MaxRecentHistoryCount, _config.AutoCleanupPolicy);
+        var result = exporter.Export(pixels, doc, targetPath, _rawPng);
+        _document = _document with { ImagePath = result.Document.ImagePath, RawImagePath = result.Document.RawImagePath };
+        _rawPng = null;
+        ThumbnailChip.SetThumbnail(CapturedDisplay.CreateFrozenBitmap(result.RenderedPixels));
+        return true;
+    }
+
+    private bool DefaultCopyImage(PixelBuffer pixels, AnnotationDocument doc)
+    {
+        var rendered = Rendering.AnnotationRenderer.Render(pixels, doc);
+        var png = Rendering.AnnotationRenderer.EncodePng(rendered);
+        var bmp = CapturedDisplay.CreateFrozenBitmap(rendered);
+        return ClipboardService.TrySetPngImage(png, bmp);
     }
 
     private void OnCopyImageOnlyClick(object sender, RoutedEventArgs e)
